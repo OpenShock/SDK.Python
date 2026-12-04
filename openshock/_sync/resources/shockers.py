@@ -1,15 +1,22 @@
+# This file is generated from openshock/_async by scripts/unasync.py. Do not edit it by hand.
 from __future__ import annotations
 
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-from ..models import (
+from ..._core import unwrap, unwrap_list
+from ...models import (
     Control,
+    DeviceWithShockers,
     ShareCode,
     ShareInfo,
+    Shocker,
     ShockerLimits,
     ShockerLog,
+    ShockerLogWithHub,
+    ShockerModelType,
+    ShockerOwner,
     ShockerPermissions,
 )
 
@@ -23,20 +30,20 @@ class ShockersResource:
 
     # --- lists & info ---
 
-    def list_own(self) -> list[dict[str, Any]]:
-        """GET /1/shockers/own — List all shockers belonging to the authenticated user."""
+    def list_own(self) -> list[DeviceWithShockers]:
+        """GET /1/shockers/own — List your hubs, each with its shockers."""
         resp = self._client._request("GET", "/1/shockers/own")
-        return resp.get("data") or []
+        return [DeviceWithShockers.from_dict(d) for d in unwrap_list(resp)]
 
-    def list_shared(self) -> list[dict[str, Any]]:
-        """GET /1/shockers/shared — List all shockers shared with the authenticated user."""
+    def list_shared(self) -> list[ShockerOwner]:
+        """GET /1/shockers/shared — List shockers shared with you, grouped by owner and hub."""
         resp = self._client._request("GET", "/1/shockers/shared")
-        return resp.get("data") or []
+        return [ShockerOwner.from_dict(o) for o in unwrap_list(resp)]
 
-    def get(self, shocker_id: str | UUID) -> dict[str, Any]:
-        """GET /1/shockers/{shockerId} — Get shocker info with device details."""
+    def get(self, shocker_id: str | UUID) -> Shocker:
+        """GET /1/shockers/{shockerId} — Get a shocker, including the ID of its hub (``.device``)."""
         resp = self._client._request("GET", f"/1/shockers/{shocker_id}")
-        return resp.get("data") or {}
+        return Shocker.from_dict(unwrap(resp))
 
     # --- CRUD ---
 
@@ -46,19 +53,17 @@ class ShockersResource:
         name: str,
         rf_id: int,
         device: str | UUID,
-        model: str,
-    ) -> str:
+        model: ShockerModelType | str,
+    ) -> UUID:
         """POST /1/shockers — Register a new shocker. Returns the new shocker ID."""
         body = {
             "name": name,
             "rfId": rf_id,
             "device": str(device),
-            "model": model,
+            "model": ShockerModelType(model).value,
         }
-        resp: Any = self._client._request("POST", "/1/shockers", json=body)
-        if isinstance(resp, dict):
-            return str(resp.get("data", ""))
-        return str(resp)
+        resp = self._client._request("POST", "/1/shockers", json=body)
+        return UUID(str(unwrap(resp)).strip().strip('"'))
 
     def edit(
         self,
@@ -67,7 +72,7 @@ class ShockersResource:
         name: str | None = None,
         rf_id: int | None = None,
         device: str | UUID | None = None,
-        model: str | None = None,
+        model: ShockerModelType | str | None = None,
     ) -> None:
         """PATCH /1/shockers/{shockerId} — Update a shocker."""
         body: dict[str, Any] = {}
@@ -78,41 +83,47 @@ class ShockersResource:
         if device is not None:
             body["device"] = str(device)
         if model is not None:
-            body["model"] = model
+            body["model"] = ShockerModelType(model).value
         self._client._request("PATCH", f"/1/shockers/{shocker_id}", json=body)
 
     def delete(self, shocker_id: str | UUID) -> None:
-        """DELETE /1/shockers/{shockerId} — Remove a shocker."""
+        """DELETE /1/shockers/{shockerId} — Delete a shocker."""
         self._client._request("DELETE", f"/1/shockers/{shocker_id}")
 
     # --- control & pause ---
 
     def control(
         self,
-        controls: Sequence[Control | dict[str, Any]],
+        controls: Sequence[Control | dict[str, Any]] | Control,
         *,
         custom_name: str | None = None,
-    ) -> Any:
-        """POST /2/shockers/control — Send control commands to shockers (V2)."""
+    ) -> None:
+        """
+        POST /2/shockers/control — Send control commands to shockers.
+
+        ``custom_name`` is shown in the control logs as the sender name.
+
+        Raises :class:`~openshock.exceptions.ShockerNotFoundOrNoAccess`,
+        :class:`~openshock.exceptions.ShockerPaused` or
+        :class:`~openshock.exceptions.ShockerNoPermission` (each with ``.shocker_id``)
+        when the backend rejects a command.
+        """
+        if isinstance(controls, Control):
+            controls = [controls]
         if not controls:
             raise ValueError("controls must be a non-empty sequence")
 
-        shocks = []
-        for c in controls:
-            if isinstance(c, Control):
-                shocks.append(c.to_dict())
-            else:
-                shocks.append(c)
-
-        body: dict[str, Any] = {"shocks": shocks}
+        body: dict[str, Any] = {"shocks": [c.to_dict() if isinstance(c, Control) else c for c in controls]}
         if custom_name is not None:
             body["customName"] = custom_name
 
-        return self._client._request("POST", "/2/shockers/control", json=body)
+        self._client._request("POST", "/2/shockers/control", json=body)
 
-    def pause(self, shocker_id: str | UUID, pause: bool) -> Any:
-        """POST /1/shockers/{shockerId}/pause — Pause or unpause a shocker."""
-        return self._client._request("POST", f"/1/shockers/{shocker_id}/pause", json={"pause": pause})
+    def pause(self, shocker_id: str | UUID, pause: bool) -> bool:
+        """POST /1/shockers/{shockerId}/pause — Pause or unpause a shocker. Returns the new pause state."""
+        resp = self._client._request("POST", f"/1/shockers/{shocker_id}/pause", json={"pause": pause})
+        data = unwrap(resp)
+        return bool(data) if data is not None else pause
 
     # --- logs ---
 
@@ -126,25 +137,25 @@ class ShockersResource:
         """GET /1/shockers/{shockerId}/logs — Get control log history."""
         params = {"offset": offset, "limit": limit}
         resp = self._client._request("GET", f"/1/shockers/{shocker_id}/logs", params=params)
-        return [ShockerLog.from_dict(e) for e in (resp.get("data") or [])]
+        return [ShockerLog.from_dict(e) for e in unwrap_list(resp)]
 
     def all_logs(
         self,
         *,
         offset: int = 0,
         limit: int = 100,
-    ) -> list[dict[str, Any]]:
+    ) -> list[ShockerLogWithHub]:
         """GET /1/shockers/logs — Get logs across all owned shockers."""
         params = {"offset": offset, "limit": limit}
         resp = self._client._request("GET", "/1/shockers/logs", params=params)
-        return resp.get("data") or []
+        return [ShockerLogWithHub.from_dict(e) for e in unwrap_list(resp)]
 
     # --- shares ---
 
     def get_shares(self, shocker_id: str | UUID) -> list[ShareInfo]:
         """GET /1/shockers/{shockerId}/shares — Get all user shares for a shocker."""
         resp = self._client._request("GET", f"/1/shockers/{shocker_id}/shares")
-        return [ShareInfo.from_dict(s) for s in (resp.get("data") or [])]
+        return [ShareInfo.from_dict(s) for s in unwrap_list(resp)]
 
     def create_share_code(
         self,
@@ -152,21 +163,19 @@ class ShockersResource:
         *,
         permissions: ShockerPermissions,
         limits: ShockerLimits,
-    ) -> str:
-        """POST /1/shockers/{shockerId}/shares — Create a share code. Returns code ID."""
+    ) -> UUID:
+        """POST /1/shockers/{shockerId}/shares — Create a share code. Returns the code ID."""
         body = {
             "permissions": permissions.to_dict(),
             "limits": limits.to_dict(),
         }
-        resp: Any = self._client._request("POST", f"/1/shockers/{shocker_id}/shares", json=body)
-        if isinstance(resp, dict):
-            return str(resp.get("data", ""))
-        return str(resp)
+        resp = self._client._request("POST", f"/1/shockers/{shocker_id}/shares", json=body)
+        return UUID(str(unwrap(resp)).strip().strip('"'))
 
     def list_share_codes(self, shocker_id: str | UUID) -> list[ShareCode]:
         """GET /1/shockers/{shockerId}/shareCodes — List all share codes."""
         resp = self._client._request("GET", f"/1/shockers/{shocker_id}/shareCodes")
-        return [ShareCode.from_dict(c) for c in (resp.get("data") or [])]
+        return [ShareCode.from_dict(c) for c in unwrap_list(resp)]
 
     def update_share(
         self,
@@ -176,7 +185,7 @@ class ShockersResource:
         permissions: ShockerPermissions,
         limits: ShockerLimits,
     ) -> None:
-        """PATCH /1/shockers/{shockerId}/shares/{sharedWithUserId}"""
+        """PATCH /1/shockers/{shockerId}/shares/{sharedWithUserId} — Update a share's permissions and limits."""
         body = {
             "permissions": permissions.to_dict(),
             "limits": limits.to_dict(),
@@ -192,7 +201,7 @@ class ShockersResource:
         shocker_id: str | UUID,
         shared_with_user_id: str | UUID,
     ) -> None:
-        """DELETE /1/shockers/{shockerId}/shares/{sharedWithUserId}"""
+        """DELETE /1/shockers/{shockerId}/shares/{sharedWithUserId} — Stop sharing a shocker with a user."""
         self._client._request(
             "DELETE",
             f"/1/shockers/{shocker_id}/shares/{shared_with_user_id}",
@@ -203,10 +212,15 @@ class ShockersResource:
         shocker_id: str | UUID,
         shared_with_user_id: str | UUID,
         pause: bool,
-    ) -> Any:
-        """POST /1/shockers/{shockerId}/shares/{sharedWithUserId}/pause"""
-        return self._client._request(
+    ) -> bool:
+        """
+        POST /1/shockers/{shockerId}/shares/{sharedWithUserId}/pause — Pause or unpause a share.
+        Returns the new pause state.
+        """
+        resp = self._client._request(
             "POST",
             f"/1/shockers/{shocker_id}/shares/{shared_with_user_id}/pause",
             json={"pause": pause},
         )
+        data = unwrap(resp)
+        return bool(data) if data is not None else pause

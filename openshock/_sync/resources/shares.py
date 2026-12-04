@@ -1,14 +1,19 @@
+# This file is generated from openshock/_async by scripts/unasync.py. Do not edit it by hand.
 from __future__ import annotations
 
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-from ..models import (
+from ..._core import unwrap, unwrap_list
+from ...models import (
     OwnPublicShare,
+    PauseReason,
     PublicShare,
     ShockerLimits,
     ShockerPermissions,
 )
+from ...models.common import parse_pause_reason
 
 if TYPE_CHECKING:
     from ..client import _BaseClient
@@ -23,22 +28,20 @@ class SharesResource:
     def list_public(self) -> list[OwnPublicShare]:
         """GET /1/shares/links — List all public shares owned by the user."""
         resp = self._client._request("GET", "/1/shares/links")
-        return [OwnPublicShare.from_dict(s) for s in (resp.get("data") or [])]
+        return [OwnPublicShare.from_dict(s) for s in unwrap_list(resp)]
 
     def create_public(
         self,
         name: str,
         *,
-        expires_on: str | None = None,
-    ) -> str:
-        """POST /1/shares/links — Create a new public share. Returns share ID."""
+        expires_on: datetime | str | None = None,
+    ) -> UUID:
+        """POST /1/shares/links — Create a new public share. Returns the share ID."""
         body: dict[str, Any] = {"name": name}
         if expires_on is not None:
-            body["expiresOn"] = expires_on
-        resp: Any = self._client._request("POST", "/1/shares/links", json=body)
-        if isinstance(resp, dict):
-            return str(resp.get("data", ""))
-        return str(resp)
+            body["expiresOn"] = expires_on.isoformat() if isinstance(expires_on, datetime) else expires_on
+        resp = self._client._request("POST", "/1/shares/links", json=body)
+        return UUID(str(unwrap(resp)).strip().strip('"'))
 
     def delete_public(self, public_share_id: str | UUID) -> None:
         """DELETE /1/shares/links/{publicShareId} — Delete a public share."""
@@ -47,7 +50,7 @@ class SharesResource:
     def public_get(self, public_share_id: str | UUID) -> PublicShare:
         """GET /1/public/shares/links/{publicShareId} — Get public share info (unauthenticated)."""
         resp = self._client._request("GET", f"/1/public/shares/links/{public_share_id}")
-        return PublicShare.from_dict(resp.get("data", resp))
+        return PublicShare.from_dict(unwrap(resp))
 
     # --- shockers within public shares ---
 
@@ -56,7 +59,7 @@ class SharesResource:
         public_share_id: str | UUID,
         shocker_id: str | UUID,
     ) -> None:
-        """POST /1/shares/links/{publicShareId}/{shockerId}"""
+        """POST /1/shares/links/{publicShareId}/{shockerId} — Add a shocker to a public share."""
         self._client._request("POST", f"/1/shares/links/{public_share_id}/{shocker_id}")
 
     def edit_shocker(
@@ -68,7 +71,7 @@ class SharesResource:
         limits: ShockerLimits,
         cooldown: int | None = None,
     ) -> None:
-        """PATCH /1/shares/links/{publicShareId}/{shockerId}"""
+        """PATCH /1/shares/links/{publicShareId}/{shockerId} — Edit a shocker within a public share."""
         body: dict[str, Any] = {
             "permissions": permissions.to_dict(),
             "limits": limits.to_dict(),
@@ -86,7 +89,7 @@ class SharesResource:
         public_share_id: str | UUID,
         shocker_id: str | UUID,
     ) -> None:
-        """DELETE /1/shares/links/{publicShareId}/{shockerId}"""
+        """DELETE /1/shares/links/{publicShareId}/{shockerId} — Remove a shocker from a public share."""
         self._client._request("DELETE", f"/1/shares/links/{public_share_id}/{shocker_id}")
 
     def pause_shocker(
@@ -94,13 +97,17 @@ class SharesResource:
         public_share_id: str | UUID,
         shocker_id: str | UUID,
         pause: bool,
-    ) -> Any:
-        """POST /1/shares/links/{publicShareId}/{shockerId}/pause"""
-        return self._client._request(
+    ) -> PauseReason:
+        """
+        POST /1/shares/links/{publicShareId}/{shockerId}/pause — Pause or unpause a shocker
+        within a public share. Returns the resulting pause reasons.
+        """
+        resp = self._client._request(
             "POST",
             f"/1/shares/links/{public_share_id}/{shocker_id}/pause",
             json={"pause": pause},
         )
+        return parse_pause_reason(unwrap(resp))
 
     # --- share codes ---
 

@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from .common import ControlType, ShockerModelType, require_dt, require_uuid
+from .common import BasicUserInfo, ControlType, ShockerModelType, require_dt, require_uuid
 
 
 @dataclass
@@ -60,16 +60,26 @@ class Shocker:
     model: ShockerModelType
     created_on: datetime
     is_paused: bool = False
+    permissions: ShockerPermissions | None = None
+    limits: ShockerLimits | None = None
+    #: ID of the hub this shocker belongs to. Only set by ``shockers.get()``.
+    device: UUID | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Shocker:
+        permissions = data.get("permissions")
+        limits = data.get("limits")
+        device = data.get("device")
         return cls(
             id=require_uuid(data["id"]),
             name=data["name"],
             rf_id=data["rfId"],
-            model=data["model"],
+            model=ShockerModelType(data["model"]),
             created_on=require_dt(data["createdOn"]),
             is_paused=data.get("isPaused", False),
+            permissions=ShockerPermissions.from_dict(permissions) if permissions else None,
+            limits=ShockerLimits.from_dict(limits) if limits else None,
+            device=require_uuid(device) if device else None,
         )
 
 
@@ -84,7 +94,64 @@ class MinimalShocker:
         return cls(
             id=require_uuid(data["id"]),
             rf_id=data["rfId"],
-            model=data["model"],
+            model=ShockerModelType(data["model"]),
+        )
+
+
+@dataclass
+class SharedShocker:
+    """A shocker somebody else shared with you."""
+
+    id: UUID
+    name: str
+    is_paused: bool
+    permissions: ShockerPermissions
+    limits: ShockerLimits
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> SharedShocker:
+        return cls(
+            id=require_uuid(data["id"]),
+            name=data["name"],
+            is_paused=data.get("isPaused", False),
+            permissions=ShockerPermissions.from_dict(data["permissions"]),
+            limits=ShockerLimits.from_dict(data["limits"]),
+        )
+
+
+@dataclass
+class SharedDevice:
+    """A hub of another user, holding the shockers they shared with you."""
+
+    id: UUID
+    name: str
+    shockers: list[SharedShocker]
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> SharedDevice:
+        return cls(
+            id=require_uuid(data["id"]),
+            name=data["name"],
+            shockers=[SharedShocker.from_dict(s) for s in data.get("shockers") or []],
+        )
+
+
+@dataclass
+class ShockerOwner:
+    """An entry of ``shockers.list_shared()``: a user and what they shared with you."""
+
+    id: UUID
+    name: str
+    image: str
+    devices: list[SharedDevice]
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> ShockerOwner:
+        return cls(
+            id=require_uuid(data["id"]),
+            name=data["name"],
+            image=data["image"],
+            devices=[SharedDevice.from_dict(d) for d in data.get("devices") or []],
         )
 
 
@@ -113,42 +180,84 @@ class ShockerLog:
     controlled_by: ControlLogSender
     intensity: int
     duration: int
+    live_control: bool = False
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> ShockerLog:
         return cls(
             id=require_uuid(data["id"]),
             created_on=require_dt(data["createdOn"]),
-            type=data["type"],
+            type=ControlType(data["type"]),
             controlled_by=ControlLogSender.from_dict(data["controlledBy"]),
             intensity=data["intensity"],
             duration=data["duration"],
+            live_control=data.get("liveControl", False),
+        )
+
+
+@dataclass
+class ShockerLogWithHub(ShockerLog):
+    """A log entry of ``shockers.all_logs()``, which spans every owned shocker."""
+
+    hub_id: UUID | None = None
+    hub_name: str = ""
+    shocker_id: UUID | None = None
+    shocker_name: str = ""
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> ShockerLogWithHub:
+        hub_id = data.get("hubId")
+        shocker_id = data.get("shockerId")
+        return cls(
+            id=require_uuid(data["id"]),
+            created_on=require_dt(data["createdOn"]),
+            type=ControlType(data["type"]),
+            controlled_by=ControlLogSender.from_dict(data["controlledBy"]),
+            intensity=data["intensity"],
+            duration=data["duration"],
+            live_control=data.get("liveControl", False),
+            hub_id=require_uuid(hub_id) if hub_id else None,
+            hub_name=data.get("hubName") or "",
+            shocker_id=require_uuid(shocker_id) if shocker_id else None,
+            shocker_name=data.get("shockerName") or "",
         )
 
 
 @dataclass
 class Control:
-    """A single control command for POST /2/shockers/control."""
+    """
+    A single control command.
+
+    ``intensity`` is 0-100, ``duration`` is in milliseconds. ``exclusive`` makes this
+    command take precedence over live control for its duration.
+    """
 
     id: str | UUID
-    type: ControlType
+    type: ControlType | str
     intensity: int
     duration: int
     exclusive: bool = False
 
     def to_dict(self) -> dict[str, Any]:
+        """REST wire form (control type as string)."""
         return {
             "id": str(self.id),
-            "type": self.type,
+            "type": ControlType(self.type).value,
             "intensity": self.intensity,
             "duration": self.duration,
             "exclusive": self.exclusive,
         }
 
+    def to_signalr(self) -> dict[str, Any]:
+        """SignalR wire form (control type as integer)."""
+        d = self.to_dict()
+        d["type"] = ControlType(self.type).to_int()
+        return d
+
 
 @dataclass
 class ShareInfo:
-    shared_with: dict[str, Any]  # BasicUserInfo
+    shared_with: BasicUserInfo
     created_on: datetime
     permissions: ShockerPermissions
     limits: ShockerLimits
@@ -157,7 +266,7 @@ class ShareInfo:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> ShareInfo:
         return cls(
-            shared_with=data["sharedWith"],
+            shared_with=BasicUserInfo.from_dict(data["sharedWith"]),
             created_on=require_dt(data["createdOn"]),
             permissions=ShockerPermissions.from_dict(data["permissions"]),
             limits=ShockerLimits.from_dict(data["limits"]),

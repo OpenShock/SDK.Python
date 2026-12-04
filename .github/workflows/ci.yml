@@ -16,6 +16,8 @@ jobs:
       - run: pip install ruff
       - run: ruff format --check .
       - run: ruff check .
+      - name: Check that the generated sync client is up to date
+        run: python scripts/unasync.py --check
 
   typecheck:
     runs-on: ubuntu-latest

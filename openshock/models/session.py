@@ -16,6 +16,10 @@ class Session:
     created: datetime
     expires: datetime
     last_used: datetime | None = None
+    asn_org: str | None = None
+    is_vpn: bool | None = None
+    country_code: str | None = None
+    city: str | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Session:
@@ -26,4 +30,8 @@ class Session:
             created=require_dt(data["created"]),
             expires=require_dt(data["expires"]),
             last_used=parse_dt(data.get("lastUsed")),
+            asn_org=data.get("asnOrg"),
+            is_vpn=data.get("isVpn"),
+            country_code=data.get("countryCode"),
+            city=data.get("city"),
         )

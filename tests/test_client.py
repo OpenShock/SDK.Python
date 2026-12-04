@@ -57,3 +57,15 @@ class TestExceptionHierarchy:
 
     def test_api_error_is_openshock_error(self):
         assert issubclass(OpenShockApiError, OpenShockError)
+
+    def test_status_errors_are_api_errors(self):
+        assert issubclass(OpenShockAuthError, OpenShockApiError)
+        assert issubclass(OpenShockNotFound, OpenShockApiError)
+
+
+def test_resource_classes_are_importable():
+    from openshock.resources import AsyncShockersResource, ShockersResource
+
+    with OpenShockClient(api_token="test") as client:
+        assert isinstance(client.shockers, ShockersResource)
+        assert not isinstance(client.shockers, AsyncShockersResource)

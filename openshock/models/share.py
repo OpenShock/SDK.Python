@@ -5,23 +5,8 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from .common import PauseReason, parse_dt, parse_uuid, require_dt, require_uuid
+from .common import BasicUserInfo, PauseReason, parse_dt, parse_pause_reason, parse_uuid, require_dt, require_uuid
 from .shocker import ShockerLimits, ShockerPermissions
-
-
-@dataclass
-class BasicUserInfo:
-    id: UUID
-    name: str
-    image: str
-
-    @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> BasicUserInfo:
-        return cls(
-            id=require_uuid(data["id"]),
-            name=data["name"],
-            image=data["image"],
-        )
 
 
 @dataclass
@@ -39,7 +24,7 @@ class PublicShareShocker:
             name=data["name"],
             permissions=ShockerPermissions.from_dict(data["permissions"]),
             limits=ShockerLimits.from_dict(data["limits"]),
-            paused=PauseReason(data.get("paused", 0)),
+            paused=parse_pause_reason(data.get("paused")),
         )
 
 
@@ -115,7 +100,7 @@ class UserShareInfo:
             created_on=require_dt(data["createdOn"]),
             permissions=ShockerPermissions.from_dict(data["permissions"]),
             limits=ShockerLimits.from_dict(data["limits"]),
-            paused=PauseReason(data.get("paused", 0)),
+            paused=parse_pause_reason(data.get("paused")),
         )
 
 
@@ -195,4 +180,20 @@ class ShareInvite:
             owner=BasicUserInfo.from_dict(data["owner"]),
             shared_with=BasicUserInfo.from_dict(data["sharedWith"]),
             shockers=[ShareInviteShocker.from_dict(s) for s in data.get("shockers", [])],
+        )
+
+
+@dataclass
+class BulkPauseResult:
+    """Response of ``user_shares.bulk_pause_shockers()``."""
+
+    affected_records: int
+    #: Resulting pause reasons per shocker ID.
+    pause_states: dict[UUID, PauseReason]
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> BulkPauseResult:
+        return cls(
+            affected_records=int(data.get("affectedRecords", 0)),
+            pause_states={require_uuid(k): parse_pause_reason(v) for k, v in (data.get("pauseStates") or {}).items()},
         )

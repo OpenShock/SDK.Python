@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "openshock"
-version = "0.1.0b1"
+version = "0.2.0b1"
 description = "The official OpenShock Python SDK to integrate with an OpenShock backend easily"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -15,7 +15,7 @@ authors = [
 dependencies = [
   "httpx>=0.28.1",
 ]
-keywords = ["openshock", "api", "iot"]
+keywords = ["openshock", "api", "iot", "signalr", "asyncio"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Programming Language :: Python :: 3",
@@ -23,6 +23,7 @@ classifiers = [
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
+  "Framework :: AsyncIO",
   "License :: OSI Approved :: MIT License",
   "Operating System :: OS Independent",
   "Typing :: Typed",
@@ -35,9 +36,16 @@ Repository = "https://github.com/OpenShock/SDK.Python"
 Issues = "https://github.com/OpenShock/SDK.Python/issues"
 
 [project.optional-dependencies]
+# SignalR user hub and live control (openshock.realtime)
+realtime = [
+  "websockets>=13.0",
+]
 dev = [
+  "openshock[realtime]",
   "pytest>=8.0",
+  "pytest-asyncio>=0.24",
   "pytest-cov",
+  "pytest-timeout",
   "mypy>=1.10",
   "ruff>=0.8",
 ]
@@ -46,6 +54,8 @@ dev = [
 [tool.ruff]
 target-version = "py310"
 line-length = 120
+# Generated from openshock/_async by scripts/unasync.py; formatting it would make it drift.
+extend-exclude = ["openshock/_sync"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "SIM"]
@@ -68,3 +78,6 @@ disallow_untyped_defs = false
 # --- pytest ---
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+asyncio_mode = "auto"
+timeout = 30
+asyncio_default_fixture_loop_scope = "function"

@@ -5,7 +5,8 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from .common import require_dt, require_uuid
+from .common import OtaUpdateStatus, require_dt, require_uuid
+from .shocker import MinimalShocker, Shocker
 
 
 @dataclass
@@ -24,13 +25,31 @@ class Device:
 
 
 @dataclass
-class DeviceWithToken:
-    """Response from creating a new device."""
+class DeviceWithShockers(Device):
+    """A hub together with its shockers, as returned by ``shockers.list_own()``."""
 
-    id: UUID
-    name: str
-    created_on: datetime
-    token: str
+    shockers: list[Shocker]
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> DeviceWithShockers:
+        return cls(
+            id=require_uuid(data["id"]),
+            name=data["name"],
+            created_on=require_dt(data["createdOn"]),
+            shockers=[Shocker.from_dict(s) for s in data.get("shockers") or []],
+        )
+
+
+@dataclass
+class DeviceWithToken(Device):
+    """
+    A hub as returned by ``devices.get()``.
+
+    ``token`` is the hub's device token. It is only present when authenticated with a
+    user session or an API token holding the ``devices.auth`` permission.
+    """
+
+    token: str | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> DeviceWithToken:
@@ -38,20 +57,7 @@ class DeviceWithToken:
             id=require_uuid(data["id"]),
             name=data["name"],
             created_on=require_dt(data["createdOn"]),
-            token=data["token"],
-        )
-
-
-@dataclass
-class PairCode:
-    id: str
-    created_on: datetime
-
-    @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> PairCode:
-        return cls(
-            id=data["id"],
-            created_on=require_dt(data["createdOn"]),
+            token=data.get("token"),
         )
 
 
@@ -105,10 +111,43 @@ class LcgInfo:
 
 
 @dataclass
+class HubGateway:
+    """
+    The live control gateway a hub is currently connected to (GET /2/devices/{id}/lcg).
+    """
+
+    host: str
+    port: int
+    #: Path prefix the gateway is served under, e.g. "/gateway" (empty for root).
+    path_prefix: str
+    country: str
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> HubGateway:
+        return cls(
+            host=data["host"],
+            port=int(data.get("port") or 443),
+            path_prefix=data.get("pathPrefix") or "",
+            country=data.get("country") or "",
+        )
+
+    @property
+    def display_url(self) -> str:
+        port = "" if self.port == 443 else f":{self.port}"
+        prefix = self.path_prefix.strip("/")
+        return f"{self.host}{port}{'/' + prefix if prefix else ''}"
+
+    @property
+    def ws_url(self) -> str:
+        """Base WebSocket URL of the gateway, without a trailing slash."""
+        return f"wss://{self.display_url}"
+
+
+@dataclass
 class OtaUpdate:
     id: int
     started_at: datetime
-    status: str
+    status: OtaUpdateStatus
     version: str
     message: str | None = None
 
@@ -117,7 +156,7 @@ class OtaUpdate:
         return cls(
             id=data["id"],
             started_at=require_dt(data["startedAt"]),
-            status=data["status"],
+            status=OtaUpdateStatus(data["status"]),
             version=data["version"],
             message=data.get("message"),
         )
@@ -129,12 +168,12 @@ class DeviceSelf:
 
     id: UUID
     name: str
-    shockers: list[Any]
+    shockers: list[MinimalShocker]
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> DeviceSelf:
         return cls(
             id=require_uuid(data["id"]),
             name=data["name"],
-            shockers=data.get("shockers", []),
+            shockers=[MinimalShocker.from_dict(s) for s in data.get("shockers") or []],
         )
