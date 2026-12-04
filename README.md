@@ -19,6 +19,23 @@ pip install openshock               # REST client only
 pip install "openshock[realtime]"   # + SignalR user hub and live control
 ```
 
+### Pure-Python install
+
+The base install is pure Python. The `realtime` extra pulls in `websockets`, whose wheels
+include an optional C accelerator. To install without any compiled code, build it from
+source with the extension switched off (no compiler needed):
+
+```bash
+BUILD_EXTENSION=no pip install --no-binary websockets "openshock[realtime]"
+```
+
+On Windows PowerShell:
+
+```powershell
+$env:BUILD_EXTENSION = "no"
+pip install --no-binary websockets "openshock[realtime]"
+```
+
 ## Quick start
 
 ```python
