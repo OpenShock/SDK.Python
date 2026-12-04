@@ -1,1 +1,1 @@
-openshock
+openshock>=0.2.0b1

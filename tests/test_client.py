@@ -20,7 +20,9 @@ from openshock import (
     TokenPermissionMissing,
     unwrap,
 )
-from openshock.rest.api.hub_endpoints import device_get_self
+from openshock._core import build_user_agent
+from openshock.exceptions import redact_url
+from openshock.rest.api.hub_endpoints import device_get_self, device_pair
 from openshock.rest.api.hub_management import devices_get_live_control_gateway_info_v2, devices_list_devices
 from openshock.rest.api.shockers import shocker_list_shockers, shocker_send_control
 from openshock.rest.client import AuthenticatedClient
@@ -239,3 +241,42 @@ class TestErrors:
             assert info.value.shocker_id == UUID(SHOCKER)
             with pytest.raises(ShockerPaused):
                 unwrap(shocker_send_control.sync_detailed(client=client, body=CONTROL))
+
+
+class TestErrorDetails:
+    def test_malformed_problem_status_falls_back_to_the_http_status(self):
+        body = {"title": "Unavailable", "status": "unknown"}
+        client, _ = client_for(httpx2.Response(503, json=body))
+        with client, pytest.raises(OpenShockApiError) as info:
+            shocker_list_shockers.sync(client=client)
+        assert info.value.status_code == 503
+        assert info.value.problem is not None and info.value.problem.status == 503
+
+    def test_credentials_in_the_path_are_not_put_into_messages(self):
+        client, seen = client_for(httpx2.Response(401, text=""), cls=OpenShockHubClient)
+        with client, pytest.raises(OpenShockAuthError) as info:
+            device_pair.sync(client=client, pair_code="123456")
+        assert seen[0].url.path == "/1/device/pair/123456"
+        assert "123456" not in str(info.value)
+        assert "GET https://api.openshock.app/1/device/pair/***" in str(info.value)
+
+    @pytest.mark.parametrize(
+        ("url", "expected"),
+        [
+            (
+                "https://x/1/account/password-reset/abc/s3cret/complete",
+                "https://x/1/account/password-reset/abc/***/complete",
+            ),
+            ("https://x/1/shares/code/abc", "https://x/1/shares/code/***"),
+            ("https://x/1/shockers/own?token=abc", "https://x/1/shockers/own"),
+            ("https://x/2/shockers/control", "https://x/2/shockers/control"),
+        ],
+    )
+    def test_redact_url(self, url, expected):
+        assert redact_url(url) == expected
+
+    def test_user_agent_is_ascii(self):
+        client = OpenShockClient("tok", app_name="Café Ünïcode", app_version="1.0β")
+        agent = client.get_httpx_client().headers["User-Agent"]
+        assert agent.isascii() and "Caf ncode 1.0" in agent
+        assert "MyApp 1.2" in build_user_agent(app_name="MyApp", app_version="1.2")

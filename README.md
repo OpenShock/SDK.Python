@@ -26,15 +26,18 @@ include an optional C accelerator. To install without any compiled code, build i
 source with the extension switched off (no compiler needed):
 
 ```bash
-BUILD_EXTENSION=no pip install --no-binary websockets "openshock[realtime]"
+BUILD_EXTENSION=no pip install --no-cache-dir --no-binary websockets "openshock[realtime]"
 ```
 
 On Windows PowerShell:
 
 ```powershell
 $env:BUILD_EXTENSION = "no"
-pip install --no-binary websockets "openshock[realtime]"
+pip install --no-cache-dir --no-binary websockets "openshock[realtime]"
 ```
+
+`--no-cache-dir` keeps pip from reusing a compiled wheel it built or downloaded earlier. If
+`websockets` is already installed, add `--force-reinstall` so it is actually rebuilt.
 
 ## Quick start
 

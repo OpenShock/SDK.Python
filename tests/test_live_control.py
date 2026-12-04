@@ -47,23 +47,32 @@ async def test_connects_and_learns_tps():
         assert live.tps == 0 and not live.hub_connected
 
 
+async def ticks(live: LiveControlClient, count: int) -> None:
+    """Wait for ``count`` more ticks to complete, plus time for what they sent to arrive."""
+    target = live._ticks + count
+    await eventually(lambda: live._ticks >= target)
+    await asyncio.sleep(0.05)
+
+
 async def test_frames_are_sent_each_tick_and_expire():
     async with FakeLiveGateway(tps=10) as server, make(server) as live:
         await eventually(lambda: live.tps == 10)
-        live.intake_frame(SHOCKER, ControlType.VIBRATE, 40, hold_for=0.35)
-        live.intake_frame(OTHER, "shock", 5, hold_for=0.35)
-        await asyncio.sleep(0.8)
+        live.intake_frame(SHOCKER, ControlType.VIBRATE, 40, hold_for=0.6)
+        live.intake_frame(OTHER, "shock", 5, hold_for=0.6)
+        # Repeated on every tick while held...
+        await eventually(lambda: len(server.frames()) >= 2)
+        # ...and dropped by the first tick after the hold window.
+        await eventually(lambda: not live._states)
 
         frames = server.frames()
-        # ~3 ticks fit in the hold window at 10 TPS; allow for scheduling jitter.
-        assert 2 <= len(frames) <= 5
         assert frames[0] == [
             {"shocker": SHOCKER, "intensity": 40, "type": "Vibrate"},
             {"shocker": OTHER, "intensity": 5, "type": "Shock"},
         ]
         # Nothing more is sent once the frames expired.
-        count = len(frames)
-        await asyncio.sleep(0.3)
+        await ticks(live, 2)
+        count = len(server.frames())
+        await ticks(live, 3)
         assert len(server.frames()) == count
 
 
@@ -76,9 +85,9 @@ async def test_latest_value_wins_and_release_stops():
         assert server.frames()[0] == [{"shocker": SHOCKER, "intensity": 20, "type": "Vibrate"}]
 
         live.release(SHOCKER)
-        await asyncio.sleep(0.15)
+        await ticks(live, 2)
         count = len(server.frames())
-        await asyncio.sleep(0.3)
+        await ticks(live, 3)
         assert len(server.frames()) == count
 
 
@@ -250,3 +259,18 @@ async def test_intake_frame_validates():
         live.intake_frame(SHOCKER, ControlType.SHOCK, 101)
     with pytest.raises(ValueError):
         live.intake_frame(SHOCKER, "Zap", 10)
+
+
+@pytest.mark.parametrize("hold_for", [float("nan"), float("inf"), -1.0])
+async def test_hold_for_must_be_finite(hold_for):
+    live = LiveControlClient(HUB, api_token=TOKEN, gateway="ws://127.0.0.1:1")
+    with pytest.raises(ValueError, match="hold_for"):
+        live.intake_frame(SHOCKER, ControlType.VIBRATE, 10, hold_for=hold_for)
+
+
+async def test_unknown_control_type_is_rejected_everywhere():
+    live = LiveControlClient(HUB, api_token=TOKEN, gateway="ws://127.0.0.1:1")
+    with pytest.raises(ValueError, match="Zap"):
+        live.intake_frame(SHOCKER, "Zap", 10)
+    with pytest.raises(ValueError, match="Zap"):
+        await live.send_frame(SHOCKER, "Zap", 10)

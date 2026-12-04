@@ -66,6 +66,10 @@ class FakeSignalRHub(_FakeServer):
         self.pings = 0
         self.fail_targets: set[str] = set()
         self.handshake_error: str | None = None
+        #: Close messages to append to the handshake frame of the next connections.
+        self.close_with_handshake: list[bool] = []
+        #: Seconds to wait before answering the handshake.
+        self.handshake_delay = 0.0
 
     @property
     def http_url(self) -> str:
@@ -87,6 +91,13 @@ class FakeSignalRHub(_FakeServer):
             assert handshake == {"protocol": "json", "version": 1}
             if self.handshake_error:
                 await connection.send(json.dumps({"error": self.handshake_error}) + RS)
+                return
+            if self.handshake_delay:
+                await asyncio.sleep(self.handshake_delay)
+            if self.close_with_handshake:
+                allow = self.close_with_handshake.pop(0)
+                close = json.dumps({"type": 7, "error": "Draining", "allowReconnect": allow})
+                await connection.send("{}" + RS + close + RS)
                 return
             index = len(self.requests)
             # The real server may put the first invocation in the same frame as the handshake response.

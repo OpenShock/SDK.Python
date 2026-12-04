@@ -227,6 +227,102 @@ async def test_server_close_with_reconnect_reconnects():
         await eventually(lambda: hub.connection_id == "conn-2")
 
 
+async def test_close_in_the_handshake_frame_reconnects_when_allowed():
+    async with FakeSignalRHub() as server:
+        server.close_with_handshake = [True]
+        async with make(server) as hub:
+            await eventually(lambda: hub.connection_id == "conn-2")
+            assert hub.is_connected
+
+
+async def test_close_in_the_handshake_frame_ends_the_session_when_not_allowed():
+    async with FakeSignalRHub() as server:
+        server.close_with_handshake = [False]
+        hub = make(server)
+        await hub.start()
+        with pytest.raises(OpenShockConnectionError, match="Draining"):
+            await asyncio.wait_for(hub.wait_closed(), 3)
+        await hub.stop()
+
+
+async def test_concurrent_start_is_refused():
+    async with FakeSignalRHub() as server:
+        server.handshake_delay = 0.2
+        hub = make(server)
+        first = asyncio.create_task(hub.start())
+        await eventually(lambda: hub.state is ConnectionState.CONNECTING)
+        with pytest.raises(RuntimeError, match="already started"):
+            await hub.start()
+        await first
+        assert len(server.requests) == 1
+        await hub.stop()
+
+
+async def test_stop_during_start_aborts_the_connection():
+    async with FakeSignalRHub() as server:
+        server.handshake_delay = 0.5
+        hub = make(server)
+        starting = asyncio.create_task(hub.start())
+        await eventually(lambda: hub.state is ConnectionState.CONNECTING)
+        await hub.stop()
+        with pytest.raises(OpenShockConnectionError, match="stop"):
+            await starting
+        assert hub.state is ConnectionState.DISCONNECTED
+        await asyncio.sleep(0.6)
+        assert not hub.is_connected and not server.connections
+        # The client is reusable afterwards.
+        server.handshake_delay = 0
+        async with hub:
+            assert hub.is_connected
+
+
+async def test_stop_does_not_wait_forever_for_a_stuck_handler():
+    async with FakeSignalRHub() as server:
+        hub = make(server)
+        hub._drain_timeout = 0.1
+        entered = asyncio.Event()
+
+        @hub.on_welcome
+        async def stuck(_connection_id: str) -> None:
+            entered.set()
+            await asyncio.Event().wait()
+
+        await hub.start()
+        await asyncio.wait_for(entered.wait(), 3)
+        await asyncio.wait_for(hub.stop(), 2)
+        assert hub.state is ConnectionState.DISCONNECTED
+
+
+async def test_restart_does_not_share_events_with_a_leftover_dispatcher():
+    async with FakeSignalRHub() as server:
+        hub = make(server)
+        release = asyncio.Event()
+        welcomes: list[str] = []
+
+        @hub.on_welcome
+        async def slow_first(connection_id: str) -> None:
+            welcomes.append(connection_id)
+            if connection_id == "conn-1":
+                await release.wait()
+
+        await hub.start()
+        await eventually(lambda: welcomes == ["conn-1"])
+        old_dispatcher = hub._dispatcher
+        assert old_dispatcher is not None
+        # The session ends on its own while the first handler is still running.
+        await server.send_close("bye", allow_reconnect=False)
+        await eventually(lambda: hub.state is ConnectionState.DISCONNECTED)
+
+        await hub.start()
+        await eventually(lambda: welcomes == ["conn-1", "conn-2"])
+        release.set()
+        # The old dispatcher finishes with its own queue and exits instead of lingering.
+        await asyncio.wait_for(old_dispatcher, 3)
+        await server.push("DeviceUpdate", HUB, 0)
+        await hub.stop()
+        assert welcomes == ["conn-1", "conn-2"]
+
+
 async def test_handler_may_stop_the_client():
     async with FakeSignalRHub() as server:
         hub = make(server)

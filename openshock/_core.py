@@ -11,7 +11,8 @@ from ._version import __version__
 DEFAULT_BASE_URL = "https://api.openshock.app"
 DEFAULT_TIMEOUT = 10.0
 
-_UA_UNSAFE = re.compile(r"[^\w.\-+ ]")
+# ASCII only: HTTP header values cannot carry anything else.
+_UA_UNSAFE = re.compile(r"[^\w.\-+ ]", re.ASCII)
 
 
 def _os_name() -> str:

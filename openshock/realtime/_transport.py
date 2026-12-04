@@ -120,6 +120,8 @@ class WebSocketSession:
     #: Keep retrying when the very first connection attempt fails with a non-fatal error.
     _retry_initial = False
     _name = "websocket"
+    #: How long stop() lets event handlers finish before cancelling them, in seconds.
+    _drain_timeout = 5.0
 
     def __init__(self, *, retry_policy: RetryPolicy, logger: logging.Logger | None = None) -> None:
         self._retry_policy = retry_policy
@@ -140,6 +142,9 @@ class WebSocketSession:
         self._closed.set()
         self._close_error: BaseException | None = None
         self._finalized = True
+        self._starting = False
+        self._abort_start = False
+        self._startup: asyncio.Future[ClientConnection] | None = None
 
     # --- public API --------------------------------------------------------
 
@@ -158,41 +163,74 @@ class WebSocketSession:
         Raises :class:`~openshock.exceptions.OpenShockAuthError` (or another
         :class:`~openshock.exceptions.OpenShockError`) if the connection is refused.
         """
-        if self._runner is not None and not self._runner.done():
+        if self._starting or (self._runner is not None and not self._runner.done()):
             raise RuntimeError(f"{type(self).__name__} is already started")
 
-        self._queue = asyncio.Queue()
-        self._closed.clear()
-        self._close_error = None
-        self._state = ConnectionState.CONNECTING
-
-        ws: ClientConnection | None = None
-        error: BaseException | None = None
+        # Claim the session before the first await, so a concurrent start() is refused and
+        # stop() knows there is a connection attempt to abort.
+        self._starting = True
+        self._abort_start = False
         try:
-            ws = await self._open()
-        except asyncio.CancelledError:
-            self._state = ConnectionState.DISCONNECTED
-            self._closed.set()
-            raise
-        except Exception as exc:
-            if not self._retry_initial or self._is_fatal(exc):
-                self._state = ConnectionState.DISCONNECTED
-                self._closed.set()
-                if isinstance(exc, OpenShockApiError | OpenShockConnectionError):
-                    raise
-                raise OpenShockConnectionError(f"Could not connect: {exc}") from exc
-            self._log.info("Initial connection failed (%s), retrying in the background", exc)
-            error = exc
+            self._closed.clear()
+            self._close_error = None
+            self._state = ConnectionState.CONNECTING
 
-        self._finalized = False
-        if ws is not None:
-            # Be usable as soon as start() returns, before the background task first runs.
-            self._mark_connected(ws)
-        self._dispatcher = asyncio.create_task(self._dispatch_loop(), name=f"openshock-{self._name}-dispatch")
-        self._runner = asyncio.create_task(self._run(ws, error), name=f"openshock-{self._name}")
+            ws: ClientConnection | None = None
+            error: BaseException | None = None
+            self._startup = asyncio.ensure_future(self._open())
+            try:
+                ws = await self._startup
+            except asyncio.CancelledError:
+                self._startup.cancel()
+                self._abandon_start()
+                if self._abort_start:
+                    raise OpenShockConnectionError("stop() was called while connecting") from None
+                raise
+            except Exception as exc:
+                if self._abort_start or not self._retry_initial or self._is_fatal(exc):
+                    self._abandon_start()
+                    if isinstance(exc, OpenShockApiError | OpenShockConnectionError):
+                        raise
+                    raise OpenShockConnectionError(f"Could not connect: {exc}") from exc
+                self._log.info("Initial connection failed (%s), retrying in the background", exc)
+                error = exc
+
+            if self._abort_start:
+                # stop() ran after the connection attempt finished but before we resumed.
+                if ws is not None:
+                    await self._close_ws(ws)
+                self._abandon_start()
+                raise OpenShockConnectionError("stop() was called while connecting")
+
+            # No awaits from here on: the session becomes visible to stop() in one step.
+            # Each dispatcher owns its queue, so one left over from an earlier session
+            # (still inside a slow handler) can never consume this session's events.
+            self._queue = asyncio.Queue()
+            self._finalized = False
+            if ws is not None:
+                # Be usable as soon as start() returns, before the background task first runs.
+                self._mark_connected(ws)
+            self._dispatcher = asyncio.create_task(
+                self._dispatch_loop(self._queue), name=f"openshock-{self._name}-dispatch"
+            )
+            self._runner = asyncio.create_task(self._run(ws, error), name=f"openshock-{self._name}")
+        finally:
+            self._starting = False
+            self._startup = None
+
+    def _abandon_start(self) -> None:
+        self._state = ConnectionState.DISCONNECTED
+        self._closed.set()
 
     async def stop(self) -> None:
         """Close the connection and stop reconnecting. Safe to call more than once."""
+        if self._starting:
+            # start() is still connecting: abort it. It raises in the task that called it.
+            self._abort_start = True
+            startup = self._startup
+            if startup is not None and not startup.done():
+                startup.cancel()
+                await asyncio.gather(startup, return_exceptions=True)
         runner, self._runner = self._runner, None
         if runner is not None:
             runner.cancel()
@@ -201,6 +239,12 @@ class WebSocketSession:
             await self._finalize(None)
         dispatcher, self._dispatcher = self._dispatcher, None
         if dispatcher is not None and dispatcher is not asyncio.current_task():
+            # Let queued events (including on_closed) be delivered, but do not let a handler
+            # that never returns keep stop() from returning.
+            await asyncio.wait({dispatcher}, timeout=self._drain_timeout)
+            if not dispatcher.done():
+                self._log.warning("An event handler did not finish within %ss, cancelling it", self._drain_timeout)
+                dispatcher.cancel()
             await asyncio.gather(dispatcher, return_exceptions=True)
 
     async def wait_connected(self, timeout: float | None = None) -> None:
@@ -302,9 +346,9 @@ class WebSocketSession:
 
     # --- internals ---------------------------------------------------------
 
-    async def _dispatch_loop(self) -> None:
+    async def _dispatch_loop(self, queue: asyncio.Queue[Any]) -> None:
         while True:
-            item = await self._queue.get()
+            item = await queue.get()
             if item is _SENTINEL:
                 return
             emit, args = item
@@ -332,10 +376,15 @@ class WebSocketSession:
                     self._mark_connected(ws)
 
                 try:
-                    await self._after_open()
-                    self._emit(self.on_reconnected.emit if ever_connected else self.on_connected.emit)
-                    ever_connected = True
-                    error = await self._pump(ws)
+                    try:
+                        await self._after_open()
+                        self._emit(self.on_reconnected.emit if ever_connected else self.on_connected.emit)
+                        ever_connected = True
+                        error = await self._pump(ws)
+                    except _ServerClose as exc:
+                        # A close that arrived together with the handshake gets the same
+                        # reconnect decision as one received later.
+                        error = exc
                 finally:
                     self._ws = None
                     self._connected.clear()

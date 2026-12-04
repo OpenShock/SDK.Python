@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -151,6 +152,7 @@ class LiveControlClient(WebSocketSession):
         self._hub_connected = False
         self._states: dict[UUID, _ShockerState] = {}
         self._ticker: asyncio.Task[None] | None = None
+        self._ticks = 0  # completed tick waits, for diagnostics and tests
 
         #: ``()`` — the hub is connected to the gateway and accepts frames.
         self.on_hub_connected: Event[[]] = Event("on_hub_connected")
@@ -212,6 +214,8 @@ class LiveControlClient(WebSocketSession):
         if not 0 <= intensity <= 100:
             raise ValueError("intensity must be between 0 and 100")
         control_type = _control_type(type)
+        if hold_for is not None and not (math.isfinite(hold_for) and hold_for >= 0):
+            raise ValueError("hold_for must be a finite, non-negative number of seconds")
         window = hold_for if hold_for is not None else FRAME_HOLD_TICKS / (self._tps or DEFAULT_TPS)
         self._states[UUID(str(shocker))] = _ShockerState(
             type=control_type,
@@ -343,6 +347,7 @@ class LiveControlClient(WebSocketSession):
 
             next_tick = max(next_tick + 1.0 / tps, loop.time())
             await asyncio.sleep(max(0.0, next_tick - loop.time()))
+            self._ticks += 1
 
             now = loop.time()
             frames = []

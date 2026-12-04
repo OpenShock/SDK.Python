@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, TypeVar, overload
 from uuid import UUID
@@ -11,6 +12,25 @@ if TYPE_CHECKING:
     from .rest.types import Response
 
 _T = TypeVar("_T")
+
+
+def _status(value: Any, fallback: int | None) -> int:
+    if isinstance(value, bool):
+        value = None
+    try:
+        return int(value) if value else int(fallback or 0)
+    except (TypeError, ValueError):
+        return int(fallback or 0)
+
+
+# Routes that carry a credential in the path. Exception messages end up in logs, so the
+# credential is replaced before the URL is put into one.
+_SECRET_PATHS = re.compile(r"(/device/pair/|/shares/code/|/password-reset/[^/?#]+/)[^/?#]+")
+
+
+def redact_url(url: str) -> str:
+    """Remove credentials (pair codes, reset secrets, share codes, the query string) from a URL."""
+    return _SECRET_PATHS.sub(r"\1***", url.split("?", 1)[0])
 
 
 @dataclass(frozen=True)
@@ -27,11 +47,12 @@ class Problem:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any], *, status: int | None = None) -> Problem:
+        """Build from a decoded body. A missing or malformed ``status`` falls back to the HTTP status."""
         known = {"type", "title", "status", "detail", "requestid", "traceid"}
         return cls(
             type=str(data.get("type") or ""),
             title=str(data.get("title") or ""),
-            status=int(data.get("status") or status or 0),
+            status=_status(data.get("status"), status),
             detail=data.get("detail"),
             request_id=data.get("requestId") or data.get("traceId"),
             extensions={k: v for k, v in data.items() if k.lower() not in known},
@@ -184,7 +205,7 @@ def error_from_response(
         text = body_json.get("message") or body_json.get("detail") or body_json.get("title")
     text = text or body_text or f"HTTP {status_code}"
 
-    where = f" calling {method} {url}" if method or url else ""
+    where = f" calling {method} {redact_url(url)}".rstrip() if method or url else ""
     message = f"{status_code}{where}: {text}"
     kwargs: dict[str, Any] = {"status_code": status_code, "problem": problem, "body": body_text}
 
