@@ -1,192 +1,155 @@
+"""
+Preconfigured clients for the generated REST API (:mod:`openshock.rest`).
+
+The generated client classes know nothing about OpenShock's header names or defaults.
+These thin subclasses fill them in; everything else, including every endpoint, is generated.
+"""
+
 from __future__ import annotations
 
-from collections.abc import Callable
-from types import TracebackType
-from typing import Any, TypeVar
+import contextlib
+from typing import Any
 
-import httpx
+import httpx2
 
-from .auth import ApiTokenAuth, Auth, HubTokenAuth
-from .exceptions import (
-    OpenShockApiError,
-    OpenShockAuthError,
-    OpenShockNotFound,
-)
-from .resources.account import AccountResource
-from .resources.devices import DevicesResource
-from .resources.hub import HubResource
-from .resources.meta import MetaResource
-from .resources.sessions import SessionsResource
-from .resources.shares import SharesResource
-from .resources.shockers import ShockersResource
-from .resources.user_shares import UserSharesResource
-
-T = TypeVar("T")
-_SelfT = TypeVar("_SelfT", bound="_BaseClient")
+from ._core import DEFAULT_BASE_URL, DEFAULT_TIMEOUT, build_user_agent
+from .exceptions import OpenShockApiError, error_from_response
+from .rest.client import AuthenticatedClient
 
 
-class _BaseClient:
-    """
-    Internal base client that handles HTTP, auth and error mapping.
-    Concrete clients subclass this and attach resources.
-    """
+def _error_for(response: httpx2.Response) -> OpenShockApiError:
+    try:
+        body_json: Any = response.json()
+    except ValueError:
+        body_json = None
+    retry_after: float | None = None
+    with contextlib.suppress(KeyError, ValueError):
+        retry_after = float(response.headers["Retry-After"])
+    return error_from_response(
+        status_code=response.status_code,
+        body_text=response.text,
+        body_json=body_json,
+        method=response.request.method,
+        url=str(response.request.url),
+        retry_after=retry_after,
+    )
+
+
+def _raise_for_error(response: httpx2.Response) -> None:
+    if not response.is_success:
+        response.read()
+        raise _error_for(response)
+
+
+async def _raise_for_error_async(response: httpx2.Response) -> None:
+    if not response.is_success:
+        await response.aread()
+        raise _error_for(response)
+
+
+class _PresetClient(AuthenticatedClient):
+    _header_name = ""
 
     def __init__(
         self,
+        credential: str | None = None,
         *,
-        auth: Auth,
-        base_url: str = "https://api.openshock.app",
-        timeout: float = 10.0,
+        base_url: str = DEFAULT_BASE_URL,
+        app_name: str | None = None,
+        app_version: str | None = None,
+        timeout: httpx2.Timeout | float | None = DEFAULT_TIMEOUT,
+        headers: dict[str, str] | None = None,
+        raise_on_error: bool = True,
+        raise_on_unexpected_status: bool = True,
+        # Accepted so the generated with_headers()/with_cookies()/with_timeout() can rebuild us.
+        token: str | None = None,
+        prefix: str = "",
+        auth_header_name: str | None = None,
+        **kwargs: Any,
     ) -> None:
-        self._auth = auth
-        self._client = httpx.Client(
-            base_url=base_url,
+        credential = credential if credential is not None else token
+        if not credential:
+            raise ValueError(f"A token for the {self._header_name} header is required.")
+        merged = dict(headers or {})
+        merged.setdefault(
+            "User-Agent", build_user_agent(app_name=app_name, app_version=app_version, libraries=("httpx2",))
+        )
+        if isinstance(timeout, int | float):
+            timeout = httpx2.Timeout(timeout)
+        super().__init__(
+            base_url.rstrip("/"),
+            credential,
+            prefix,
+            auth_header_name or self._header_name,
+            raise_on_unexpected_status=raise_on_unexpected_status,
+            headers=merged,
             timeout=timeout,
+            **kwargs,
         )
+        self._raise_on_error = raise_on_error
 
-    # --- lifecycle ---------------------------------------------------------
+    def get_httpx_client(self) -> httpx2.Client:
+        client = super().get_httpx_client()
+        hooks = client.event_hooks["response"]
+        if self._raise_on_error and _raise_for_error not in hooks:
+            hooks.append(_raise_for_error)
+        return client
 
-    def close(self) -> None:
-        self._client.close()
+    def get_async_httpx_client(self) -> httpx2.AsyncClient:
+        client = super().get_async_httpx_client()
+        hooks = client.event_hooks["response"]
+        if self._raise_on_error and _raise_for_error_async not in hooks:
+            hooks.append(_raise_for_error_async)
+        return client
 
-    def __enter__(self: _SelfT) -> _SelfT:
-        return self
+    @property
+    def base_url(self) -> str:
+        return self._base_url
 
-    def __exit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc: BaseException | None,
-        tb: TracebackType | None,
-    ) -> None:
-        self.close()
-
-    # --- internal helpers --------------------------------------------------
-
-    def _request(
-        self,
-        method: str,
-        path: str,
-        *,
-        params: dict[str, Any] | None = None,
-        json: Any = None,
-        transform: Callable[[Any], T] | None = None,
-    ) -> T | Any:
-        """
-        Perform an HTTP request and return parsed JSON/text for 2xx responses.
-
-        - NO special handling of any "wrapper" formats.
-        - If `transform` is provided, it's called with the parsed payload
-          (JSON-decoded object or text), and its return value is returned.
-        - Otherwise the parsed payload is returned as-is.
-
-        On non-2xx, raises:
-        - OpenShockAuthError (401/403)
-        - OpenShockNotFound (404)
-        - OpenShockApiError (anything else)
-        """
-        headers = dict(self._auth.headers() or {})
-
-        resp = self._client.request(
-            method,
-            path,
-            params=params,
-            json=json,
-            headers=headers,
-        )
-
-        # Success
-        if 200 <= resp.status_code < 300:
-            # Parse body -> payload
-            if "application/json" in resp.headers.get("Content-Type", ""):
-                payload: Any = resp.json()
-            else:
-                try:
-                    payload = resp.json()
-                except ValueError:
-                    payload = resp.text
-
-            if transform is not None:
-                return transform(payload)
-            return payload
-
-        # Error path: try to parse problem details if present.
-        message = None
-        detail = None
-        title = None
-        try:
-            body = resp.json()
-            message = body.get("message") or body.get("detail") or body.get("title")
-            detail = body.get("detail")
-            title = body.get("title")
-        except Exception:
-            body = None  # noqa: F841
-
-        text = message or detail or title or resp.text or f"HTTP {resp.status_code}"
-
-        if resp.status_code in (401, 403):
-            raise OpenShockAuthError(text)
-        if resp.status_code == 404:
-            raise OpenShockNotFound(text)
-
-        raise OpenShockApiError(f"{resp.status_code} error calling {resp.request.method} {resp.request.url}: {text}")
+    @property
+    def auth_headers(self) -> dict[str, str]:
+        """The authentication header this client sends, for use outside the REST API."""
+        return {self.auth_header_name: self.token}
 
 
-class OpenShockClient(_BaseClient):
+class OpenShockClient(_PresetClient):
     """
-    High-level client for the *user* OpenShock REST API (ApiToken-based).
+    Client for the user-facing REST API, authenticated with an API token.
+
+    Pass it as ``client=`` to the functions under :mod:`openshock.rest.api`. Every endpoint
+    has a blocking and an asyncio form, and the same client serves both::
+
+        from openshock import OpenShockClient, unwrap
+        from openshock.rest.api.shockers import shocker_list_shockers
+
+        with OpenShockClient("your-api-token", app_name="MyApp", app_version="1.0") as client:
+            hubs = unwrap(shocker_list_shockers.sync(client=client)).data
+
+        async with OpenShockClient("your-api-token") as client:
+            hubs = unwrap(await shocker_list_shockers.asyncio(client=client)).data
+
+    ``app_name`` / ``app_version`` identify your program in the User-Agent header.
+
+    Unlike the plain generated client, a non-2xx answer raises the matching
+    :class:`~openshock.exceptions.OpenShockApiError` subclass instead of being returned.
+    Pass ``raise_on_error=False`` to get the generated behaviour back.
     """
 
-    def __init__(
-        self,
-        *,
-        auth: ApiTokenAuth | None = None,
-        api_token: str | None = None,
-        base_url: str = "https://api.openshock.app",
-        timeout: float = 10.0,
-    ) -> None:
-        if auth is not None and api_token is not None:
-            raise ValueError("Provide either `auth` or `api_token`, not both.")
+    _header_name = "OpenShockToken"
 
-        if auth is None and api_token is None:
-            raise ValueError("You must provide either `auth` or `api_token`.")
-
-        if auth is None:
-            auth = ApiTokenAuth(api_token)  # type: ignore[arg-type]
-
-        super().__init__(auth=auth, base_url=base_url, timeout=timeout)
-
-        self.meta = MetaResource(self)
-        self.account = AccountResource(self)
-        self.devices = DevicesResource(self)
-        self.shockers = ShockersResource(self)
-        self.shares = SharesResource(self)
-        self.sessions = SessionsResource(self)
-        self.user_shares = UserSharesResource(self)
+    def __init__(self, api_token: str | None = None, **kwargs: Any) -> None:
+        super().__init__(api_token, **kwargs)
 
 
-class OpenShockHubClient(_BaseClient):
+class OpenShockHubClient(_PresetClient):
     """
-    High-level client for the *hub/device* OpenShock REST API (HubToken-based).
+    Client for the endpoints a hub (the ESP32 device) itself calls, authenticated with
+    its device token. See :mod:`openshock.rest.api.hub_endpoints`.
+
+    To receive realtime user events use :class:`openshock.realtime.UserHubClient` instead.
     """
 
-    def __init__(
-        self,
-        *,
-        auth: HubTokenAuth | None = None,
-        hub_token: str | None = None,
-        base_url: str = "https://api.openshock.app",
-        timeout: float = 10.0,
-    ) -> None:
-        if auth is not None and hub_token is not None:
-            raise ValueError("Provide either `auth` or `hub_token`, not both.")
+    _header_name = "DeviceToken"
 
-        if auth is None and hub_token is None:
-            raise ValueError("You must provide either `auth` or `hub_token`.")
-
-        if auth is None:
-            auth = HubTokenAuth(hub_token)  # type: ignore[arg-type]
-
-        super().__init__(auth=auth, base_url=base_url, timeout=timeout)
-
-        self.hub = HubResource(self)
-        self.meta = MetaResource(self)
+    def __init__(self, hub_token: str | None = None, **kwargs: Any) -> None:
+        super().__init__(hub_token, **kwargs)

@@ -1,45 +1,27 @@
+"""
+Official OpenShock Python SDK. See https://github.com/OpenShock/SDK.Python
+
+- :mod:`openshock.rest` — the REST client, generated from the backend's OpenAPI document
+- :mod:`openshock.realtime` — SignalR user hub and live control (needs the ``realtime`` extra)
+"""
+
+from ._version import __version__ as __version__
 from .client import OpenShockClient as OpenShockClient
 from .client import OpenShockHubClient as OpenShockHubClient
+from .exceptions import ApiTokenPaused as ApiTokenPaused
+from .exceptions import HubInvocationError as HubInvocationError
+from .exceptions import HubNotFound as HubNotFound
+from .exceptions import HubOffline as HubOffline
 from .exceptions import OpenShockApiError as OpenShockApiError
 from .exceptions import OpenShockAuthError as OpenShockAuthError
+from .exceptions import OpenShockConnectionError as OpenShockConnectionError
 from .exceptions import OpenShockError as OpenShockError
 from .exceptions import OpenShockNotFound as OpenShockNotFound
-from .models import BackendInfo as BackendInfo
-from .models import BasicUserInfo as BasicUserInfo
-from .models import Control as Control
-from .models import ControlLogSender as ControlLogSender
-from .models import ControlType as ControlType
-from .models import Device as Device
-from .models import DeviceSelf as DeviceSelf
-from .models import DeviceWithToken as DeviceWithToken
-from .models import LcgInfo as LcgInfo
-from .models import LcgNode as LcgNode
-from .models import LcgNodeV2 as LcgNodeV2
-from .models import MinimalShocker as MinimalShocker
-from .models import OtaUpdate as OtaUpdate
-from .models import OwnPublicShare as OwnPublicShare
-from .models import PairCode as PairCode
-from .models import PauseReason as PauseReason
-from .models import PermissionType as PermissionType
-from .models import PublicShare as PublicShare
-from .models import PublicShareDevice as PublicShareDevice
-from .models import PublicShareShocker as PublicShareShocker
-from .models import RoleType as RoleType
-from .models import Session as Session
-from .models import ShareCode as ShareCode
-from .models import ShareInfo as ShareInfo
-from .models import ShareInvite as ShareInvite
-from .models import ShareInviteShocker as ShareInviteShocker
-from .models import Shocker as Shocker
-from .models import ShockerLimits as ShockerLimits
-from .models import ShockerLog as ShockerLog
-from .models import ShockerModelType as ShockerModelType
-from .models import ShockerPermissions as ShockerPermissions
-from .models import Stats as Stats
-from .models import Token as Token
-from .models import User as User
-from .models import UserShare as UserShare
-from .models import UserShareInfo as UserShareInfo
-from .models import UserShares as UserShares
-from .models import parse_dt as parse_dt
-from .models import parse_uuid as parse_uuid
+from .exceptions import OpenShockRateLimited as OpenShockRateLimited
+from .exceptions import Problem as Problem
+from .exceptions import ShockerControlError as ShockerControlError
+from .exceptions import ShockerNoPermission as ShockerNoPermission
+from .exceptions import ShockerNotFoundOrNoAccess as ShockerNotFoundOrNoAccess
+from .exceptions import ShockerPaused as ShockerPaused
+from .exceptions import TokenPermissionMissing as TokenPermissionMissing
+from .exceptions import unwrap as unwrap
