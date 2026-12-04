@@ -3,11 +3,12 @@
 import asyncio
 from uuid import UUID
 
-import httpx
+import httpx2
 import pytest
 
-from openshock import AsyncOpenShockClient, ControlType, HubGateway, HubNotFound, OpenShockAuthError
+from openshock import HubNotFound, OpenShockAuthError, OpenShockClient
 from openshock.realtime import ConnectionState, LiveControlClient, LiveResponseType, StepRetryPolicy
+from openshock.rest.models import ControlType, LcgResponseV2
 
 from .fakes import TOKEN, FakeLiveGateway, eventually
 
@@ -191,45 +192,45 @@ async def test_gateway_is_resolved_on_every_attempt():
 
 async def test_gateway_lookup_through_the_rest_api():
     gateway = {"host": "gw.example", "port": 8443, "pathPrefix": "/lcg/", "country": "DE"}
-    lookups: list[httpx.Request] = []
+    lookups: list[httpx2.Request] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         lookups.append(request)
-        return httpx.Response(200, json=gateway)
+        return httpx2.Response(200, json=gateway)
 
-    client = AsyncOpenShockClient(api_token=TOKEN, transport=httpx.MockTransport(handler))
+    client = OpenShockClient(TOKEN, httpx_args={"transport": httpx2.MockTransport(handler)})
     live = LiveControlClient(HUB, client=client)
     resolved = await live._resolve_gateway()
-    assert isinstance(resolved, HubGateway)
+    assert isinstance(resolved, LcgResponseV2)
     assert lookups[0].url.path == f"/2/devices/{HUB}/lcg"
     assert live._url_for(resolved) == f"wss://gw.example:8443/lcg/1/ws/live/{HUB}"
     assert live._headers["OpenShockToken"] == TOKEN
-    await client.aclose()
+    await client.get_async_httpx_client().aclose()
 
 
 async def test_hub_offline_at_lookup_is_retried():
     async with FakeLiveGateway() as server:
         answers = iter([404, 404, 200])
 
-        def handler(request: httpx.Request) -> httpx.Response:
+        def handler(request: httpx2.Request) -> httpx2.Response:
             if next(answers) == 404:
-                return httpx.Response(
+                return httpx2.Response(
                     404, json={"type": "Device.NotOnline", "title": "Hub is not online", "status": 404}
                 )
-            return httpx.Response(200, json={"host": "unused", "port": 443, "pathPrefix": "", "country": "DE"})
+            return httpx2.Response(200, json={"host": "unused", "port": 443, "pathPrefix": "", "country": "DE"})
 
-        client = AsyncOpenShockClient(api_token=TOKEN, transport=httpx.MockTransport(handler))
+        client = OpenShockClient(TOKEN, httpx_args={"transport": httpx2.MockTransport(handler)})
         live = LiveControlClient(HUB, client=client, retry_policy=FAST)
         # Point the socket at the fake while keeping the real REST lookup in the loop.
         live._url_for = lambda gateway: f"{server.ws_url}/1/ws/live/{HUB}"  # type: ignore[method-assign]
         async with live:
             await live.wait_connected(3)
-        await client.aclose()
+        await client.get_async_httpx_client().aclose()
 
 
 def test_argument_validation():
     with pytest.raises(ValueError, match="not both"):
-        LiveControlClient(HUB, api_token="a", client=AsyncOpenShockClient(api_token="b"))
+        LiveControlClient(HUB, api_token="a", client=OpenShockClient("b"))
     with pytest.raises(ValueError, match="tps"):
         LiveControlClient(HUB, api_token="a", tps=50)
     with pytest.raises(ValueError):

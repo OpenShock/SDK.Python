@@ -5,8 +5,9 @@ from uuid import UUID
 
 import pytest
 
-from openshock import Control, ControlType, HubInvocationError, OpenShockAuthError, OpenShockConnectionError
+from openshock import HubInvocationError, OpenShockAuthError, OpenShockConnectionError
 from openshock.realtime import ConnectionState, HubUpdateType, OtaUpdateProgressTask, StepRetryPolicy, UserHubClient
+from openshock.rest.models import Control, ControlType
 
 from .fakes import TOKEN, FakeSignalRHub, eventually
 
@@ -114,7 +115,7 @@ async def test_control_sends_integers_and_waits_for_completion():
     async with FakeSignalRHub() as server:
         async with make(server) as hub:
             await hub.control(
-                [Control(id=SHOCKER, type=ControlType.SHOCK, intensity=10, duration=300, exclusive=True)],
+                [Control(id=UUID(SHOCKER), type_=ControlType.SHOCK, intensity=10, duration=300, exclusive=True)],
                 custom_name="Bot",
             )
             await hub.reboot(HUB)
@@ -173,7 +174,7 @@ async def test_reconnects_after_connection_loss():
             await eventually(lambda: hub.connection_id == "conn-2")
             assert hub.state is ConnectionState.CONNECTED
             # The new connection is fully usable.
-            await hub.control(Control(id=SHOCKER, type="Vibrate", intensity=1, duration=300))
+            await hub.control(Control(id=UUID(SHOCKER), type_=ControlType.VIBRATE, intensity=1, duration=300))
 
         assert events == ["connected", "reconnecting", "reconnected", "closed:None"]
 

@@ -1,12 +1,20 @@
 from __future__ import annotations
 
+import contextlib
+import json
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any, TypeVar, overload
 from uuid import UUID
+
+if TYPE_CHECKING:
+    from .rest.models import OpenShockProblem, ProblemDetails
+    from .rest.types import Response
+
+_T = TypeVar("_T")
 
 
 @dataclass(frozen=True)
-class ProblemDetails:
+class Problem:
     """An RFC 7807 problem document as returned by the OpenShock backend."""
 
     type: str
@@ -18,7 +26,7 @@ class ProblemDetails:
     extensions: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any], *, status: int | None = None) -> ProblemDetails:
+    def from_dict(cls, data: dict[str, Any], *, status: int | None = None) -> Problem:
         known = {"type", "title", "status", "detail", "requestid", "traceid"}
         return cls(
             type=str(data.get("type") or ""),
@@ -48,7 +56,7 @@ class OpenShockApiError(OpenShockError):
         message: str,
         *,
         status_code: int = 0,
-        problem: ProblemDetails | None = None,
+        problem: Problem | None = None,
         body: str | None = None,
     ) -> None:
         super().__init__(message)
@@ -135,7 +143,7 @@ class HubInvocationError(OpenShockError):
     """The SignalR hub reported an error for a method invocation."""
 
 
-def _ext(problem: ProblemDetails | None, key: str) -> Any:
+def _ext(problem: Problem | None, key: str) -> Any:
     if problem is None:
         return None
     for k, v in problem.extensions.items():
@@ -168,11 +176,11 @@ def error_from_response(
     retry_after: float | None = None,
 ) -> OpenShockApiError:
     """Build the most specific exception for a non-2xx response."""
-    problem: ProblemDetails | None = None
+    problem: Problem | None = None
     text: str | None = None
     if isinstance(body_json, dict):
         if "type" in body_json or "title" in body_json:
-            problem = ProblemDetails.from_dict(body_json, status=status_code)
+            problem = Problem.from_dict(body_json, status=status_code)
         text = body_json.get("message") or body_json.get("detail") or body_json.get("title")
     text = text or body_text or f"HTTP {status_code}"
 
@@ -191,3 +199,58 @@ def error_from_response(
         else:
             cls = OpenShockApiError
     return cls(message, **kwargs)
+
+
+def _is_problem_model(value: Any) -> bool:
+    """True for the generated problem models (OpenShockProblem, ProblemDetails and their variants)."""
+    return (
+        hasattr(value, "to_dict") and hasattr(value, "title") and hasattr(value, "type_") and hasattr(value, "status")
+    )
+
+
+@overload
+def unwrap(result: Response[_T | OpenShockProblem | ProblemDetails]) -> _T: ...
+@overload
+def unwrap(result: Response[_T | OpenShockProblem]) -> _T: ...
+@overload
+def unwrap(result: Response[_T]) -> _T: ...
+@overload
+def unwrap(result: _T | OpenShockProblem | ProblemDetails | None) -> _T: ...
+def unwrap(result: Any) -> Any:
+    """
+    Narrow the result of a generated API function to its success value.
+
+    The generated functions are typed as returning ``Model | OpenShockProblem | None``,
+    because the plain generated client hands problems back instead of raising them.
+    ``unwrap`` removes the non-success cases, raising if it is given one::
+
+        hubs = unwrap(shocker_list_shockers.sync(client=client)).data
+
+    With :class:`openshock.OpenShockClient` errors are already raised when the response
+    arrives, so there ``unwrap`` only serves the type checker. It accepts the result of
+    ``sync()`` / ``asyncio()`` as well as a ``Response`` from the ``*_detailed()`` variants.
+    """
+    # A detailed Response: has the raw status and body.
+    if hasattr(result, "status_code") and hasattr(result, "content") and hasattr(result, "parsed"):
+        status = int(result.status_code)
+        if 200 <= status < 300:
+            return result.parsed
+        text = bytes(result.content or b"").decode("utf-8", errors="replace")
+        try:
+            body_json = json.loads(text) if text else None
+        except ValueError:
+            body_json = None
+        retry_after = None
+        with contextlib.suppress(TypeError, ValueError, AttributeError):
+            retry_after = float(result.headers.get("Retry-After"))
+        raise error_from_response(status_code=status, body_text=text, body_json=body_json, retry_after=retry_after)
+
+    if _is_problem_model(result):
+        body = result.to_dict()
+        status = body.get("status")
+        raise error_from_response(
+            status_code=int(status) if isinstance(status, int) else 0,
+            body_text=json.dumps(body),
+            body_json=body,
+        )
+    return result

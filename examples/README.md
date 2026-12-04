@@ -4,8 +4,8 @@ Each folder is a small standalone program with its own `requirements.txt` and RE
 
 | Folder | Shows | Needs |
 |--------|-------|-------|
-| [`rest_quickstart`](rest_quickstart) | Sync REST client: list hubs, shockers and shares | `openshock` |
-| [`async_control`](async_control) | Async REST client: send a command, handle typed errors | `openshock` |
+| [`rest_quickstart`](rest_quickstart) | REST, blocking: list hubs, shockers and shares | `openshock` |
+| [`async_control`](async_control) | REST, asyncio: send a command, handle typed errors | `openshock` |
 | [`realtime_events`](realtime_events) | SignalR user hub: print live events for your account | `openshock[realtime]` |
 | [`live_control`](live_control) | Live control: stream intensity to a shocker | `openshock[realtime]` |
 

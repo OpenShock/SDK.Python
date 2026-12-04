@@ -1,6 +1,6 @@
 # Async control
 
-Async client. Sends a single command to a shocker and handles each way the backend can refuse it (paused, no access, no permission).
+Asyncio calls through the generated REST client. Sends a single command to a shocker and handles each way the backend can refuse it (paused, no access, no permission).
 
 ```bash
 pip install -r requirements.txt

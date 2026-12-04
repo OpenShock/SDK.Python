@@ -6,7 +6,8 @@ from enum import IntEnum
 from typing import Any
 from uuid import UUID
 
-from ..models.common import ControlType, WireEnum, require_dt, require_uuid
+from ..rest.models import ControlType
+from ._wire import WireEnum, parse_control_type, require_dt, require_uuid
 
 
 def _get(data: dict[str, Any], key: str, default: Any = None) -> Any:
@@ -98,7 +99,8 @@ class ControlLog:
     """One executed command of a live log event."""
 
     shocker: BasicShockerInfo
-    type: ControlType
+    #: A ``ControlType``, or the raw value as a string if this SDK version does not know it.
+    type: ControlType | str
     intensity: int
     duration: int
     executed_at: datetime
@@ -108,7 +110,7 @@ class ControlLog:
     def from_dict(cls, data: dict[str, Any]) -> ControlLog:
         return cls(
             shocker=BasicShockerInfo.from_dict(_get(data, "shocker")),
-            type=ControlType(_get(data, "type")),
+            type=parse_control_type(_get(data, "type")),
             intensity=int(_get(data, "intensity", 0)),
             duration=int(_get(data, "duration", 0)),
             executed_at=require_dt(_get(data, "executedAt")),

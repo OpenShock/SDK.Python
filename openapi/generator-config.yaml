@@ -1,0 +1,6 @@
+# Configuration for openapi-python-client. See scripts/generate.py.
+# The hooks run inside the freshly generated package, outside this repository, so they
+# carry their own settings instead of relying on pyproject.toml.
+post_hooks:
+  - "ruff check . --isolated --line-length 120 --target-version py311 --select I,UP,F401,F811,W --fix-only --unsafe-fixes --quiet"
+  - "ruff format . --isolated --line-length 120 --target-version py311 --quiet"

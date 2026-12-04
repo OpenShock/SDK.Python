@@ -1,6 +1,6 @@
 # REST quickstart
 
-Synchronous client. Prints the backend version, who you are, your hubs and shockers, and the shockers shared with you.
+Blocking calls through the generated REST client. Prints the backend version, who you are, your hubs and shockers, and the shockers shared with you.
 
 ```bash
 pip install -r requirements.txt

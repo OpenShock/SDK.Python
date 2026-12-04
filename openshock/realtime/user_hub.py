@@ -6,11 +6,11 @@ from typing import Any
 from uuid import UUID
 
 from .._core import DEFAULT_BASE_URL, build_user_agent
-from ..models import Control
-from ..models.common import require_uuid
+from ..rest.models import Control
 from ._events import Event
 from ._signalr import SignalRConnection
-from ._transport import WEBSOCKETS_VERSION, RetryPolicy, StepRetryPolicy
+from ._transport import RetryPolicy, StepRetryPolicy
+from ._wire import CONTROL_TYPE_VALUES, require_uuid
 from .models import ControlLog, HubControlLogSender, HubOnlineState, HubUpdateType, OtaUpdateProgressTask
 
 #: Reconnect immediately, then after 2s, 10s, and every 30s from there on.
@@ -24,6 +24,14 @@ def _ws_url(base_url: str, path: str) -> str:
     elif base.startswith("http://"):
         base = "ws://" + base[len("http://") :]
     return base + path
+
+
+def _signalr_control(control: Control) -> dict[str, Any]:
+    """SignalR wire form of a control command: the control type goes out as an integer."""
+    data = control.to_dict()
+    data["type"] = CONTROL_TYPE_VALUES[control.type_]
+    data.setdefault("exclusive", False)
+    return data
 
 
 class UserHubClient(SignalRConnection):
@@ -41,7 +49,7 @@ class UserHubClient(SignalRConnection):
                 for log in logs:
                     print(sender.name, log.type, log.intensity, log.shocker.name)
 
-            await hub.control([Control(id=shocker_id, type=ControlType.VIBRATE, intensity=30, duration=1000)])
+            await hub.control([Control(id=shocker_id, type_=ControlType.VIBRATE, intensity=30, duration=1000)])
             await hub.wait_closed()
 
     The connection reconnects by itself (see ``retry_policy``). A rejected or revoked
@@ -78,7 +86,7 @@ class UserHubClient(SignalRConnection):
                 component="Hub",
                 app_name=app_name,
                 app_version=app_version,
-                libraries={"websockets": WEBSOCKETS_VERSION},
+                libraries=("websockets",),
             ),
             retry_policy=retry_policy or USER_HUB_RETRY_POLICY,
             logger=logger,
@@ -138,13 +146,13 @@ class UserHubClient(SignalRConnection):
 
         Unlike the REST endpoint this does not report per-shocker rejections: commands
         the server refuses (unknown shocker, paused, no permission) are dropped silently.
-        Use ``client.shockers.control()`` when you need that feedback.
+        Use the REST endpoint (``openshock.rest.api.shockers.shocker_send_control``) when you need that feedback.
         """
         if isinstance(controls, Control):
             controls = [controls]
         if not controls:
             raise ValueError("controls must be a non-empty sequence")
-        shocks = [c.to_signalr() if isinstance(c, Control) else c for c in controls]
+        shocks = [_signalr_control(c) if isinstance(c, Control) else c for c in controls]
         await self.invoke("ControlV2", shocks, custom_name)
 
     async def set_captive_portal(self, hub_id: str | UUID, enabled: bool) -> None:

@@ -10,9 +10,12 @@ import asyncio
 import math
 import os
 import sys
+from uuid import UUID
 
-from openshock import AsyncOpenShockClient, ControlType
+from openshock import OpenShockClient, unwrap
 from openshock.realtime import LiveControlClient, LiveResponseType
+from openshock.rest.api.shockers import shocker_get_shocker_by_id
+from openshock.rest.models import ControlType
 
 APP_NAME = "OpenShock.SDK.Python.Examples"
 APP_VERSION = "1.0.0"
@@ -28,14 +31,11 @@ SECONDS = 6
 async def main() -> None:
     if len(sys.argv) < 2:
         sys.exit(__doc__)
-    shocker_id = sys.argv[1]
+    shocker_id = UUID(sys.argv[1])
 
-    async with AsyncOpenShockClient(
-        api_token=API_TOKEN, base_url=BASE_URL, app_name=APP_NAME, app_version=APP_VERSION
-    ) as client:
+    async with OpenShockClient(API_TOKEN, base_url=BASE_URL, app_name=APP_NAME, app_version=APP_VERSION) as client:
         # Live control connects per hub, so find the hub this shocker belongs to.
-        shocker = await client.shockers.get(shocker_id)
-        assert shocker.device is not None
+        shocker = unwrap(await shocker_get_shocker_by_id.asyncio(shocker_id, client=client)).data
 
         live = LiveControlClient(shocker.device, client=client, app_name=APP_NAME, app_version=APP_VERSION)
         live.on_latency(lambda own, hub: print(f"latency {own} ms"))

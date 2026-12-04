@@ -7,10 +7,10 @@
 
 The official OpenShock Python SDK to integrate with an OpenShock backend easily.
 
-- **REST API** — typed client for the whole user API, sync and async
+- **REST API** — every endpoint and model, generated from the backend's OpenAPI document, sync and async
 - **Realtime events** — SignalR user hub: hub online state, executed commands, firmware updates
 - **Live control** — stream intensity to shockers in real time
-- Typed models and enums, typed errors, automatic reconnects, Python 3.10+
+- Typed models and enums, typed errors, automatic reconnects, Python 3.11+
 
 ## Install
 
@@ -39,18 +39,25 @@ pip install --no-binary websockets "openshock[realtime]"
 ## Quick start
 
 ```python
-from openshock import Control, ControlType, OpenShockClient
+from uuid import UUID
 
-with OpenShockClient(api_token="your-api-token", app_name="MyApp", app_version="1.0.0") as client:
+from openshock import OpenShockClient, unwrap
+from openshock.rest.api.shockers import shocker_list_shockers, shocker_send_control
+from openshock.rest.models import Control, ControlRequest, ControlType
+
+with OpenShockClient("your-api-token", app_name="MyApp", app_version="1.0.0") as client:
     # Your hubs and their shockers
-    for hub in client.shockers.list_own():
+    for hub in unwrap(shocker_list_shockers.sync(client=client)).data:
         for shocker in hub.shockers:
             print(hub.name, shocker.name, shocker.id)
 
     # Vibrate at 50% for one second
-    client.shockers.control(
-        [Control(id="shocker-uuid", type=ControlType.VIBRATE, intensity=50, duration=1000)],
-        custom_name="MyApp",
+    shocker_send_control.sync(
+        client=client,
+        body=ControlRequest(
+            shocks=[Control(id=UUID("shocker-uuid"), type_=ControlType.VIBRATE, intensity=50, duration=1000)],
+            custom_name="MyApp",
+        ),
     )
 ```
 
@@ -59,46 +66,70 @@ Create API tokens at [openshock.app](https://openshock.app) under Settings > API
 Please set `app_name` / `app_version`: they end up in the `User-Agent` header and let the
 OpenShock team tell integrations apart.
 
-### Async
+## The REST client
 
-Every client has an async twin with the same resources and methods:
+`openshock.rest` is generated from the backend's OpenAPI document with
+[openapi-python-client](https://github.com/openapi-generators/openapi-python-client). Nothing
+in it is written by hand, so it always covers the whole API.
+
+- **Operations** live in `openshock.rest.api.<area>`, one module per endpoint. The module name
+  is the endpoint's operation ID in snake case.
+- **Models and enums** live in `openshock.rest.models`.
+- **`OpenShockClient`** is the generated client with OpenShock's header name, base URL,
+  User-Agent and error handling filled in. Pass it to every operation as `client=`.
+
+| Area (`openshock.rest.api.…`) | Covers |
+|-------------------------------|--------|
+| `shockers` | Shocker CRUD, control, pause, logs, share codes |
+| `hub_management` | Hubs: list, create, edit, pair code, gateway lookup, OTA history |
+| `user_shocker_shares`, `shocker_shares` | User-to-user shares and invites |
+| `public_shocker_shares` | Public share links |
+| `api_tokens` | API tokens |
+| `users`, `account`, `sessions` | Profile, account settings, login sessions |
+| `meta` | Backend version and public stats |
+| `hub_endpoints` | What a hub device itself calls (see below) |
+| `integrations`, `admin` | Integrations and admin endpoints |
+
+Each operation module offers the same functions:
+
+| Function | Returns |
+|----------|---------|
+| `sync(...)` / `await asyncio(...)` | the parsed response model |
+| `sync_detailed(...)` / `await asyncio_detailed(...)` | a `Response` with `status_code`, `headers`, `content` and `parsed` |
+
+Endpoints without a response body only have the `_detailed` pair.
+
+The same client serves both styles:
 
 ```python
-import asyncio
-from openshock import AsyncOpenShockClient
-
-
-async def main():
-    async with AsyncOpenShockClient(api_token="your-api-token") as client:
-        stats = await client.meta.online_stats()
-        print(f"Devices online: {stats.devices_online}")
-
-
-asyncio.run(main())
+async with OpenShockClient("your-api-token") as client:
+    stats = unwrap(await public_get_online_devices_statistics.asyncio(client=client)).data
+    print(f"Devices online: {stats.devices_online}")
 ```
 
-## Resources
+### `unwrap`
 
-| Resource | Description | Example |
-|----------|-------------|---------|
-| `client.meta` | Backend info and stats | `client.meta.backend_info()` |
-| `client.account` | User info and API tokens | `client.account.user_self()` |
-| `client.devices` | Hub (device) management | `client.devices.list()` |
-| `client.shockers` | Shocker CRUD, control, logs | `client.shockers.control(...)` |
-| `client.shares` | Public share links and codes | `client.shares.list_public()` |
-| `client.user_shares` | User-to-user shares (V2) | `client.user_shares.get()` |
-| `client.sessions` | Login session management | `client.sessions.list()` |
+Generated operations are typed as returning `Model | OpenShockProblem | None`. `unwrap()`
+narrows that to `Model` for the type checker (and raises if it is handed a problem), so
+`unwrap(op.sync(client=client)).data` type-checks without `isinstance` checks. Many older
+endpoints wrap their payload as `{"message": ..., "data": ...}`, hence the `.data`.
+
+### Optional fields
+
+Fields the API may omit are typed `T | Unset` (`from openshock.rest.types import UNSET, Unset`).
+Fields the backend adds after a release are not lost: every model keeps unknown fields and
+exposes them with `model["fieldName"]`.
 
 ## Errors
 
-Every non-2xx response raises a subclass of `OpenShockApiError`, which carries
-`status_code` and, when the backend sent one, the parsed `problem` document.
+With `OpenShockClient`, every non-2xx response raises a subclass of `OpenShockApiError`,
+which carries `status_code` and, when the backend sent one, the parsed `problem` document.
 
 ```python
 from openshock import OpenShockApiError, ShockerNoPermission, ShockerNotFoundOrNoAccess, ShockerPaused
 
 try:
-    client.shockers.control([...])
+    shocker_send_control.sync(client=client, body=request)
 except ShockerPaused as e:
     print("paused:", e.shocker_id)
 except (ShockerNotFoundOrNoAccess, ShockerNoPermission) as e:
@@ -113,10 +144,13 @@ except OpenShockApiError as e:
 | `TokenPermissionMissing` | the API token lacks a permission (`.required_permission`) |
 | `ApiTokenPaused` | the API token is paused |
 | `OpenShockNotFound` | 404 |
-| `HubNotFound`, `HubOffline` | hub lookups, e.g. `client.devices.gateway()` |
+| `HubNotFound`, `HubOffline` | hub lookups, e.g. the gateway lookup |
 | `ShockerNotFoundOrNoAccess`, `ShockerPaused`, `ShockerNoPermission` | a control request was rejected (`.shocker_id`) |
 | `OpenShockRateLimited` | 429 (`.retry_after`) |
 | `OpenShockConnectionError` | a realtime connection failed for good |
+
+Pass `raise_on_error=False` to get the generator's stock behaviour instead, where documented
+problems are returned as `OpenShockProblem` objects.
 
 ## Realtime: user hub
 
@@ -163,7 +197,8 @@ Handlers can be plain functions or coroutines. Subscribe with the decorator form
 above or with `hub.on_log.subscribe(handler)`, which returns an unsubscribe function.
 `hub.on("MethodName", handler)` subscribes to hub methods the SDK has no typed event for.
 
-Commands can be sent over the same connection: `await hub.control([...], custom_name="MyApp")`.
+Commands can be sent over the same connection, using the same `Control` model as the REST
+API: `await hub.control([Control(...)], custom_name="MyApp")`.
 `set_captive_portal`, `emergency_stop`, `ota_install` and `reboot` exist too, but the
 backend only honours them for user-session connections, not API tokens.
 
@@ -182,8 +217,8 @@ rate the gateway asks for, pings and reconnects.
 
 ```python
 import asyncio
-from openshock import ControlType
 from openshock.realtime import LiveControlClient
+from openshock.rest.models import ControlType
 
 
 async def main():
@@ -206,7 +241,7 @@ asyncio.run(main())
 - Events: `on_hub_connected`, `on_hub_not_connected`, `on_tps`, `on_latency`, `on_rejected`
   (e.g. `SHOCKER_PAUSED`, `SHOCKER_MISSING_LIVE_PERMISSION`), plus the connection events above.
 - While the hub is offline the client keeps retrying in the background (0s, 5s, 10s, then every 30s).
-- Pass `client=` to reuse an `AsyncOpenShockClient`, or `gateway=` to skip the lookup.
+- Pass `client=` to reuse an `OpenShockClient`, or `gateway=` to skip the lookup.
 
 The shockers need the *live* permission for your account.
 
@@ -215,28 +250,18 @@ The shockers need the *live* permission for your account.
 For the endpoints a hub itself calls, use `OpenShockHubClient` with a device token:
 
 ```python
-from openshock import OpenShockHubClient
+from openshock import OpenShockHubClient, unwrap
+from openshock.rest.api.hub_endpoints import device_get_self
 
-with OpenShockHubClient(hub_token="device-token") as hub:
-    lcg = hub.hub.assign_lcg()
-    print(f"Connect to {lcg.host}:{lcg.port}")
-```
-
-## Models and enums
-
-Responses are parsed into typed dataclasses (`Shocker`, `Device`, `Token`, `ShockerLog`, …).
-Enums such as `ControlType`, `ShockerModelType` and `PermissionType` are string enums:
-
-```python
-ControlType.SHOCK == "Shock"  # True, plain strings keep working everywhere
-ControlType("vibrate")  # case-insensitive lookup
-PermissionType("some.new.permission").is_known  # False, unknown values never raise
+with OpenShockHubClient("device-token") as hub:
+    me = unwrap(device_get_self.sync(client=hub)).data
+    print(me.name, len(me.shockers), "shockers")
 ```
 
 ## Self-hosting
 
 ```python
-client = OpenShockClient(api_token="your-token", base_url="https://api.your-instance.com")
+client = OpenShockClient("your-token", base_url="https://api.your-instance.com")
 hub = UserHubClient("your-token", base_url="https://api.your-instance.com")
 ```
 
@@ -246,8 +271,8 @@ Standalone example programs live in [`examples/`](examples), one folder each:
 
 | Folder | Shows |
 |--------|-------|
-| [`rest_quickstart`](examples/rest_quickstart) | Sync REST client: list hubs, shockers and shares |
-| [`async_control`](examples/async_control) | Async REST client: send a command, handle typed errors |
+| [`rest_quickstart`](examples/rest_quickstart) | REST, blocking: list hubs, shockers and shares |
+| [`async_control`](examples/async_control) | REST, asyncio: send a command, handle typed errors |
 | [`realtime_events`](examples/realtime_events) | SignalR user hub: print live events for your account |
 | [`live_control`](examples/live_control) | Live control: stream intensity to a shocker |
 
@@ -266,9 +291,23 @@ mypy openshock/             # type check
 pytest                      # test
 ```
 
-The sync client is generated from the async one. Edit code under `openshock/_async/`,
-then run `python scripts/unasync.py` to regenerate `openshock/_sync/`. CI fails if the
-two are out of step.
+### Regenerating the REST client
+
+Everything under `openshock/rest/` is generated from `openapi/openapi.json`, a snapshot of
+the backend's OpenAPI document. Never edit it by hand.
+
+```bash
+python scripts/generate.py --update   # download the latest spec, then regenerate
+python scripts/generate.py            # regenerate from the committed snapshot
+python scripts/generate.py --check    # what CI runs; fails if openshock/rest is out of date
+```
+
+The generator and formatter versions are pinned in the `codegen` extra because they decide
+the output. The script fails rather than emit a partial client if the generator skips anything.
+
+Hand-written code is limited to what the OpenAPI document cannot describe: the preconfigured
+clients (`openshock/client.py`), the error mapping (`openshock/exceptions.py`) and the
+realtime clients (`openshock/realtime/`).
 
 ## License
 

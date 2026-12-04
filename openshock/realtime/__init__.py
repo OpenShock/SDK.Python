@@ -20,6 +20,7 @@ from ._transport import RetryPolicy as RetryPolicy
 from ._transport import StepRetryPolicy as StepRetryPolicy
 from .live_control import LiveControlClient as LiveControlClient
 from .live_control import LiveControlRetryPolicy as LiveControlRetryPolicy
+from .live_control import gateway_ws_url as gateway_ws_url
 from .models import BasicShockerInfo as BasicShockerInfo
 from .models import ControlLog as ControlLog
 from .models import HubControlLogSender as HubControlLogSender

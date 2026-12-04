@@ -10,12 +10,14 @@ from uuid import UUID
 
 from websockets.asyncio.client import ClientConnection
 
-from .._async.client import AsyncOpenShockClient
 from .._core import DEFAULT_BASE_URL, build_user_agent
-from ..auth import ApiTokenAuth
-from ..models import ControlType, HubGateway
+from ..client import OpenShockClient
+from ..exceptions import unwrap
+from ..rest.api.hub_management import devices_get_live_control_gateway_info_v2
+from ..rest.models import ControlType, LcgResponseV2
 from ._events import Event
-from ._transport import WEBSOCKETS_VERSION, RetryPolicy, WebSocketSession
+from ._transport import RetryPolicy, WebSocketSession
+from ._wire import control_type as _control_type
 from .models import LiveResponseType, _get
 
 #: Ticks per second assumed until the gateway announces the real value.
@@ -23,7 +25,14 @@ DEFAULT_TPS = 10
 #: A frame given to ``intake_frame`` stays active for this many ticks.
 FRAME_HOLD_TICKS = 2.5
 
-GatewayResolver = Callable[[], Awaitable["HubGateway | str"]]
+GatewayResolver = Callable[[], Awaitable["LcgResponseV2 | str"]]
+
+
+def gateway_ws_url(gateway: LcgResponseV2) -> str:
+    """Base WebSocket URL of a gateway, without a trailing slash."""
+    port = "" if gateway.port == 443 else f":{gateway.port}"
+    prefix = gateway.path_prefix.strip("/")
+    return f"wss://{gateway.host}{port}{'/' + prefix if prefix else ''}"
 
 
 class LiveControlRetryPolicy:
@@ -78,9 +87,9 @@ class LiveControlClient(WebSocketSession):
         hub_id: str | UUID,
         *,
         api_token: str | None = None,
-        client: AsyncOpenShockClient | None = None,
+        client: OpenShockClient | None = None,
         base_url: str = DEFAULT_BASE_URL,
-        gateway: HubGateway | str | None = None,
+        gateway: LcgResponseV2 | str | None = None,
         gateway_resolver: GatewayResolver | None = None,
         tps: int | None = None,
         app_name: str | None = None,
@@ -105,12 +114,12 @@ class LiveControlClient(WebSocketSession):
         self._headers = dict(headers or {})
         self._owns_client = False
         self._api_options: dict[str, Any] = {}
-        self._api: AsyncOpenShockClient | None = client
+        self._api: OpenShockClient | None = client
 
         if client is not None:
-            self._headers = {**client.auth.headers(), **self._headers}
+            self._headers = {**client.auth_headers, **self._headers}
         elif api_token is not None:
-            self._headers = {**ApiTokenAuth(api_token).headers(), **self._headers}
+            self._headers = {"OpenShockToken": api_token, **self._headers}
             if gateway is None and gateway_resolver is None:
                 # Created on first use and closed again in stop(), so the client can be restarted.
                 self._owns_client = True
@@ -132,10 +141,10 @@ class LiveControlClient(WebSocketSession):
             component="Live",
             app_name=app_name,
             app_version=app_version,
-            libraries={"websockets": WEBSOCKETS_VERSION},
+            libraries=("websockets",),
         )
 
-        self._gateway: HubGateway | str | None = gateway
+        self._gateway: LcgResponseV2 | str | None = gateway
         self._tps = 0
         self._latency_ms: int | None = None
         self._hub_latency_ms: int | None = None
@@ -158,7 +167,7 @@ class LiveControlClient(WebSocketSession):
     # --- state -------------------------------------------------------------
 
     @property
-    def gateway(self) -> HubGateway | str | None:
+    def gateway(self) -> LcgResponseV2 | str | None:
         """The gateway currently (or last) connected to."""
         return self._gateway
 
@@ -202,9 +211,7 @@ class LiveControlClient(WebSocketSession):
         """
         if not 0 <= intensity <= 100:
             raise ValueError("intensity must be between 0 and 100")
-        control_type = ControlType(type)
-        if not control_type.is_known:
-            raise ValueError(f"Unknown control type {type!r}")
+        control_type = _control_type(type)
         window = hold_for if hold_for is not None else FRAME_HOLD_TICKS / (self._tps or DEFAULT_TPS)
         self._states[UUID(str(shocker))] = _ShockerState(
             type=control_type,
@@ -227,7 +234,7 @@ class LiveControlClient(WebSocketSession):
         """
         if not 0 <= intensity <= 100:
             raise ValueError("intensity must be between 0 and 100")
-        await self._send("Frame", self._frame(UUID(str(shocker)), ControlType(type), intensity))
+        await self._send("Frame", self._frame(UUID(str(shocker)), _control_type(type), intensity))
 
     # --- session hooks -----------------------------------------------------
 
@@ -245,10 +252,10 @@ class LiveControlClient(WebSocketSession):
     async def _close_owned_client(self) -> None:
         if self._owns_client and self._api is not None:
             api, self._api = self._api, None
-            await api.aclose()
+            await api.get_async_httpx_client().aclose()
 
-    def _url_for(self, gateway: HubGateway | str) -> str:
-        base = gateway.ws_url if isinstance(gateway, HubGateway) else gateway.rstrip("/")
+    def _url_for(self, gateway: LcgResponseV2 | str) -> str:
+        base = gateway_ws_url(gateway) if isinstance(gateway, LcgResponseV2) else gateway.rstrip("/")
         if "://" not in base:
             base = f"wss://{base}"
         url = f"{base}/1/ws/live/{self.hub_id}"
@@ -256,14 +263,16 @@ class LiveControlClient(WebSocketSession):
             url += f"?tps={self._requested_tps}"
         return url
 
-    async def _resolve_gateway(self) -> HubGateway | str:
+    async def _resolve_gateway(self) -> LcgResponseV2 | str:
         if self._fixed_gateway is not None:
             return self._fixed_gateway
         if self._gateway_resolver is not None:
             return await self._gateway_resolver()
         if self._api is None:
-            self._api = AsyncOpenShockClient(**self._api_options)
-        return await self._api.devices.gateway(self.hub_id)
+            self._api = OpenShockClient(**self._api_options)
+        # unwrap() raises HubOffline / HubNotFound / OpenShockAuthError from the response.
+        response = await devices_get_live_control_gateway_info_v2.asyncio_detailed(self.hub_id, client=self._api)
+        return unwrap(response)
 
     async def _open(self) -> ClientConnection:
         gateway = await self._resolve_gateway()

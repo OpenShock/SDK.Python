@@ -7,12 +7,11 @@ import contextlib
 import json
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from enum import Enum
-from importlib.metadata import version as _package_version
+from enum import StrEnum
 from types import TracebackType
 from typing import Any, Protocol, TypeVar
 
-import httpx
+import httpx2
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed, InvalidMessage, InvalidStatus
 
@@ -28,10 +27,8 @@ from ._events import Event
 
 _SelfT = TypeVar("_SelfT", bound="WebSocketSession")
 
-WEBSOCKETS_VERSION: str = _package_version("websockets")
 
-
-class ConnectionState(str, Enum):
+class ConnectionState(StrEnum):
     DISCONNECTED = "Disconnected"
     CONNECTING = "Connecting"
     CONNECTED = "Connected"
@@ -97,9 +94,9 @@ async def _probe_rejection(url: str, headers: Mapping[str, str], user_agent: str
     """
     http_url = "http" + url[2:] if url.startswith(("ws://", "wss://")) else url
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
+        async with httpx2.AsyncClient(timeout=10) as client:
             resp = await client.get(http_url, headers={**headers, "User-Agent": user_agent})
-    except httpx.HTTPError:
+    except httpx2.HTTPError:
         return None
     error = _rejection(resp.status_code, resp.text, url)
     if resp.status_code in (401, 403) or type(error) not in (OpenShockApiError, OpenShockNotFound):
@@ -218,7 +215,7 @@ class WebSocketSession:
         if self._connected.is_set():
             return
         if not done:
-            raise asyncio.TimeoutError()
+            raise TimeoutError()
         raise self._close_error or OpenShockConnectionError("The connection was closed")
 
     async def wait_closed(self) -> None:
