@@ -7,7 +7,7 @@
 
 The official OpenShock Python SDK to integrate with an OpenShock backend easily.
 
-- **REST API** — every endpoint an API token can call, generated from the backend's OpenAPI document, sync and async
+- **REST API** — every endpoint and model, generated from the backend's OpenAPI document, sync and async
 - **Realtime events** — SignalR user hub: hub online state, executed commands, firmware updates
 - **Live control** — stream intensity to shockers in real time
 - Typed models and enums, typed errors, automatic reconnects, Python 3.11+
@@ -73,11 +73,7 @@ OpenShock team tell integrations apart.
 
 `openshock.rest` is generated from the backend's OpenAPI document with
 [openapi-python-client](https://github.com/openapi-generators/openapi-python-client). Nothing
-in it is written by hand.
-
-It covers everything you can call with an API token or a hub's device token, plus the
-endpoints that need no authentication. Admin endpoints and endpoints that only accept a
-browser login session (managing API tokens and login sessions, account settings) are left out.
+in it is written by hand, so it always covers the whole API.
 
 - **Operations** live in `openshock.rest.api.<area>`, one module per endpoint. The module name
   is the endpoint's operation ID in snake case.
@@ -89,13 +85,13 @@ browser login session (managing API tokens and login sessions, account settings)
 |-------------------------------|--------|
 | `shockers` | Shocker CRUD, control, pause, logs, share codes |
 | `hub_management` | Hubs: list, create, edit, pair code, gateway lookup, OTA history |
-| `user_shocker_shares` | User-to-user shares and invites |
+| `user_shocker_shares`, `shocker_shares` | User-to-user shares and invites |
 | `public_shocker_shares` | Public share links |
-| `api_tokens` | The token you are using: inspect it, delete a token |
-| `users`, `account` | Profile, and the unauthenticated account flows (sign-up, password reset) |
+| `api_tokens` | API tokens |
+| `users`, `account`, `sessions` | Profile, account settings, login sessions |
 | `meta` | Backend version and public stats |
 | `hub_endpoints` | What a hub device itself calls (see below) |
-| `integrations` | Integrations |
+| `integrations`, `admin` | Integrations and admin endpoints |
 
 Each operation module offers the same functions:
 
@@ -309,8 +305,7 @@ python scripts/generate.py            # regenerate from the committed snapshot
 python scripts/generate.py --check    # what CI runs; fails if openshock/rest is out of date
 ```
 
-The script drops admin and session-only operations (and the models only they use) from the
-document before generating. The generator and formatter versions are pinned in the `codegen` extra because they decide
+The generator and formatter versions are pinned in the `codegen` extra because they decide
 the output. The script fails rather than emit a partial client if the generator skips anything.
 
 Hand-written code is limited to what the OpenAPI document cannot describe: the preconfigured
