@@ -7,6 +7,7 @@ import httpx2
 from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.legacy_data_response_of_guid import LegacyDataResponseOfGuid
+from ...models.open_shock_problem import OpenShockProblem
 from ...models.public_share_create import PublicShareCreate
 from ...types import Response
 
@@ -32,11 +33,21 @@ def _get_kwargs(
 
 def _parse_response(
     *, client: AuthenticatedClient | Client, response: httpx2.Response
-) -> LegacyDataResponseOfGuid | None:
+) -> LegacyDataResponseOfGuid | OpenShockProblem | None:
     if response.status_code == 200:
         response_200 = LegacyDataResponseOfGuid.from_dict(response.json())
 
         return response_200
+
+    if response.status_code == 400:
+        response_400 = OpenShockProblem.from_dict(response.json())
+
+        return response_400
+
+    if response.status_code == 409:
+        response_409 = OpenShockProblem.from_dict(response.json())
+
+        return response_409
 
     if client.raise_on_unexpected_status:
         raise errors.UnexpectedStatus(response.status_code, response.content)
@@ -46,7 +57,7 @@ def _parse_response(
 
 def _build_response(
     *, client: AuthenticatedClient | Client, response: httpx2.Response
-) -> Response[LegacyDataResponseOfGuid]:
+) -> Response[LegacyDataResponseOfGuid | OpenShockProblem]:
     return Response(
         status_code=HTTPStatus(response.status_code),
         content=response.content,
@@ -59,7 +70,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient,
     body: PublicShareCreate,
-) -> Response[LegacyDataResponseOfGuid]:
+) -> Response[LegacyDataResponseOfGuid | OpenShockProblem]:
     """Create a new public share
 
     Args:
@@ -70,7 +81,7 @@ def sync_detailed(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[LegacyDataResponseOfGuid]
+        Response[LegacyDataResponseOfGuid | OpenShockProblem]
     """
 
     kwargs = _get_kwargs(
@@ -88,7 +99,7 @@ def sync(
     *,
     client: AuthenticatedClient,
     body: PublicShareCreate,
-) -> LegacyDataResponseOfGuid | None:
+) -> LegacyDataResponseOfGuid | OpenShockProblem | None:
     """Create a new public share
 
     Args:
@@ -99,7 +110,7 @@ def sync(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        LegacyDataResponseOfGuid
+        LegacyDataResponseOfGuid | OpenShockProblem
     """
 
     return sync_detailed(
@@ -112,7 +123,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient,
     body: PublicShareCreate,
-) -> Response[LegacyDataResponseOfGuid]:
+) -> Response[LegacyDataResponseOfGuid | OpenShockProblem]:
     """Create a new public share
 
     Args:
@@ -123,7 +134,7 @@ async def asyncio_detailed(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[LegacyDataResponseOfGuid]
+        Response[LegacyDataResponseOfGuid | OpenShockProblem]
     """
 
     kwargs = _get_kwargs(
@@ -139,7 +150,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient,
     body: PublicShareCreate,
-) -> LegacyDataResponseOfGuid | None:
+) -> LegacyDataResponseOfGuid | OpenShockProblem | None:
     """Create a new public share
 
     Args:
@@ -150,7 +161,7 @@ async def asyncio(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        LegacyDataResponseOfGuid
+        LegacyDataResponseOfGuid | OpenShockProblem
     """
 
     return (

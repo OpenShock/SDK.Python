@@ -10,12 +10,17 @@ from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.legacy_data_response_of_public_share_response import LegacyDataResponseOfPublicShareResponse
 from ...models.open_shock_problem import OpenShockProblem
-from ...types import Response
+from ...types import UNSET, Response, Unset
 
 
 def _get_kwargs(
     public_share_id: UUID,
+    *,
+    open_shock_public_share_unlock: str | Unset = UNSET,
 ) -> dict[str, Any]:
+    headers: dict[str, Any] = {}
+    if not isinstance(open_shock_public_share_unlock, Unset):
+        headers["OpenShockPublicShareUnlock"] = open_shock_public_share_unlock
 
     _kwargs: dict[str, Any] = {
         "method": "get",
@@ -24,6 +29,7 @@ def _get_kwargs(
         ),
     }
 
+    _kwargs["headers"] = headers
     return _kwargs
 
 
@@ -61,11 +67,13 @@ def sync_detailed(
     public_share_id: UUID,
     *,
     client: AuthenticatedClient | Client,
+    open_shock_public_share_unlock: str | Unset = UNSET,
 ) -> Response[LegacyDataResponseOfPublicShareResponse | OpenShockProblem]:
     """Gets information about a public share.
 
     Args:
         public_share_id (UUID):
+        open_shock_public_share_unlock (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -77,6 +85,7 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         public_share_id=public_share_id,
+        open_shock_public_share_unlock=open_shock_public_share_unlock,
     )
 
     response = client.get_httpx_client().request(
@@ -90,11 +99,13 @@ def sync(
     public_share_id: UUID,
     *,
     client: AuthenticatedClient | Client,
+    open_shock_public_share_unlock: str | Unset = UNSET,
 ) -> LegacyDataResponseOfPublicShareResponse | OpenShockProblem | None:
     """Gets information about a public share.
 
     Args:
         public_share_id (UUID):
+        open_shock_public_share_unlock (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -107,6 +118,7 @@ def sync(
     return sync_detailed(
         public_share_id=public_share_id,
         client=client,
+        open_shock_public_share_unlock=open_shock_public_share_unlock,
     ).parsed
 
 
@@ -114,11 +126,13 @@ async def asyncio_detailed(
     public_share_id: UUID,
     *,
     client: AuthenticatedClient | Client,
+    open_shock_public_share_unlock: str | Unset = UNSET,
 ) -> Response[LegacyDataResponseOfPublicShareResponse | OpenShockProblem]:
     """Gets information about a public share.
 
     Args:
         public_share_id (UUID):
+        open_shock_public_share_unlock (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -130,6 +144,7 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         public_share_id=public_share_id,
+        open_shock_public_share_unlock=open_shock_public_share_unlock,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -141,11 +156,13 @@ async def asyncio(
     public_share_id: UUID,
     *,
     client: AuthenticatedClient | Client,
+    open_shock_public_share_unlock: str | Unset = UNSET,
 ) -> LegacyDataResponseOfPublicShareResponse | OpenShockProblem | None:
     """Gets information about a public share.
 
     Args:
         public_share_id (UUID):
+        open_shock_public_share_unlock (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -159,5 +176,6 @@ async def asyncio(
         await asyncio_detailed(
             public_share_id=public_share_id,
             client=client,
+            open_shock_public_share_unlock=open_shock_public_share_unlock,
         )
     ).parsed

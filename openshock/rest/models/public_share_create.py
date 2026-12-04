@@ -19,10 +19,15 @@ class PublicShareCreate:
     Attributes:
         name (str):
         expires_on (datetime.datetime | None | Unset):
+        slug (None | str | Unset): Custom URL segment, reachable at /u/{username}/{slug}. Unique per owner.
+        password (None | str | Unset): Optional password visitors must enter before they can see or control the
+            shockers.
     """
 
     name: str
     expires_on: datetime.datetime | None | Unset = UNSET
+    slug: None | str | Unset = UNSET
+    password: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -36,6 +41,18 @@ class PublicShareCreate:
         else:
             expires_on = self.expires_on
 
+        slug: None | str | Unset
+        if isinstance(self.slug, Unset):
+            slug = UNSET
+        else:
+            slug = self.slug
+
+        password: None | str | Unset
+        if isinstance(self.password, Unset):
+            password = UNSET
+        else:
+            password = self.password
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -45,6 +62,10 @@ class PublicShareCreate:
         )
         if expires_on is not UNSET:
             field_dict["expiresOn"] = expires_on
+        if slug is not UNSET:
+            field_dict["slug"] = slug
+        if password is not UNSET:
+            field_dict["password"] = password
 
         return field_dict
 
@@ -70,9 +91,29 @@ class PublicShareCreate:
 
         expires_on = _parse_expires_on(d.pop("expiresOn", UNSET))
 
+        def _parse_slug(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        slug = _parse_slug(d.pop("slug", UNSET))
+
+        def _parse_password(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        password = _parse_password(d.pop("password", UNSET))
+
         public_share_create = cls(
             name=name,
             expires_on=expires_on,
+            slug=slug,
+            password=password,
         )
 
         public_share_create.additional_properties = d

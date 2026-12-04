@@ -15,7 +15,8 @@ class ShockerLimits:
     """
     Attributes:
         intensity (int | None):
-        duration (int | None):
+        duration (int | None): Maximum duration in milliseconds. Does not apply to live control, which has no fixed
+            duration.
     """
 
     intensity: int | None

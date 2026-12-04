@@ -20,13 +20,17 @@ class OwnPublicShareResponse:
     Attributes:
         id (UUID):
         name (str):
+        slug (None | str):
         created_on (datetime.datetime):
+        has_password (bool):
         expires_on (datetime.datetime | None | Unset):
     """
 
     id: UUID
     name: str
+    slug: None | str
     created_on: datetime.datetime
+    has_password: bool
     expires_on: datetime.datetime | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -35,7 +39,12 @@ class OwnPublicShareResponse:
 
         name = self.name
 
+        slug: None | str
+        slug = self.slug
+
         created_on = self.created_on.isoformat()
+
+        has_password = self.has_password
 
         expires_on: None | str | Unset
         if isinstance(self.expires_on, Unset):
@@ -51,7 +60,9 @@ class OwnPublicShareResponse:
             {
                 "id": id,
                 "name": name,
+                "slug": slug,
                 "createdOn": created_on,
+                "hasPassword": has_password,
             }
         )
         if expires_on is not UNSET:
@@ -66,7 +77,16 @@ class OwnPublicShareResponse:
 
         name = d.pop("name")
 
+        def _parse_slug(data: object) -> None | str:
+            if data is None:
+                return data
+            return cast(None | str, data)
+
+        slug = _parse_slug(d.pop("slug"))
+
         created_on = datetime.datetime.fromisoformat(d.pop("createdOn"))
+
+        has_password = d.pop("hasPassword")
 
         def _parse_expires_on(data: object) -> datetime.datetime | None | Unset:
             if data is None:
@@ -88,7 +108,9 @@ class OwnPublicShareResponse:
         own_public_share_response = cls(
             id=id,
             name=name,
+            slug=slug,
             created_on=created_on,
+            has_password=has_password,
             expires_on=expires_on,
         )
 

@@ -3,13 +3,18 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 from uuid import UUID
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.shocker_model_type import ShockerModelType
+
+if TYPE_CHECKING:
+    from ..models.shocker_limits import ShockerLimits
+    from ..models.shocker_permissions import ShockerPermissions
+
 
 T = TypeVar("T", bound="ShockerResponse")
 
@@ -20,6 +25,8 @@ class ShockerResponse:
     Attributes:
         name (str):
         is_paused (bool):
+        permissions (ShockerPermissions):
+        limits (ShockerLimits):
         created_on (datetime.datetime):
         id (UUID):
         rf_id (int):
@@ -28,6 +35,8 @@ class ShockerResponse:
 
     name: str
     is_paused: bool
+    permissions: ShockerPermissions
+    limits: ShockerLimits
     created_on: datetime.datetime
     id: UUID
     rf_id: int
@@ -38,6 +47,10 @@ class ShockerResponse:
         name = self.name
 
         is_paused = self.is_paused
+
+        permissions = self.permissions.to_dict()
+
+        limits = self.limits.to_dict()
 
         created_on = self.created_on.isoformat()
 
@@ -53,6 +66,8 @@ class ShockerResponse:
             {
                 "name": name,
                 "isPaused": is_paused,
+                "permissions": permissions,
+                "limits": limits,
                 "createdOn": created_on,
                 "id": id,
                 "rfId": rf_id,
@@ -64,10 +79,17 @@ class ShockerResponse:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.shocker_limits import ShockerLimits  # noqa: PLC0415
+        from ..models.shocker_permissions import ShockerPermissions  # noqa: PLC0415
+
         d = dict(src_dict)
         name = d.pop("name")
 
         is_paused = d.pop("isPaused")
+
+        permissions = ShockerPermissions.from_dict(d.pop("permissions"))
+
+        limits = ShockerLimits.from_dict(d.pop("limits"))
 
         created_on = datetime.datetime.fromisoformat(d.pop("createdOn"))
 
@@ -80,6 +102,8 @@ class ShockerResponse:
         shocker_response = cls(
             name=name,
             is_paused=is_paused,
+            permissions=permissions,
+            limits=limits,
             created_on=created_on,
             id=id,
             rf_id=rf_id,

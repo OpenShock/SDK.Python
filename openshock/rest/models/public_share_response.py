@@ -12,7 +12,7 @@ from attrs import field as _attrs_field
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
-    from ..models.basic_user_info import BasicUserInfo
+    from ..models.public_share_author import PublicShareAuthor
     from ..models.public_share_device import PublicShareDevice
 
 
@@ -25,16 +25,23 @@ class PublicShareResponse:
     Attributes:
         id (UUID):
         name (str):
+        slug (None | str):
         created_on (datetime.datetime):
-        author (BasicUserInfo):
+        author (PublicShareAuthor):
+        password_protected (bool): Visitors have to enter a password before they can see or control the shockers.
+        password_required (bool): The share is password protected and this request did not unlock it:
+            IList&lt;PublicShareDevice&gt; PublicShareResponse.Devices is empty.
         expires_on (datetime.datetime | None | Unset):
         devices (list[PublicShareDevice] | Unset):
     """
 
     id: UUID
     name: str
+    slug: None | str
     created_on: datetime.datetime
-    author: BasicUserInfo
+    author: PublicShareAuthor
+    password_protected: bool
+    password_required: bool
     expires_on: datetime.datetime | None | Unset = UNSET
     devices: list[PublicShareDevice] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -44,9 +51,16 @@ class PublicShareResponse:
 
         name = self.name
 
+        slug: None | str
+        slug = self.slug
+
         created_on = self.created_on.isoformat()
 
         author = self.author.to_dict()
+
+        password_protected = self.password_protected
+
+        password_required = self.password_required
 
         expires_on: None | str | Unset
         if isinstance(self.expires_on, Unset):
@@ -69,8 +83,11 @@ class PublicShareResponse:
             {
                 "id": id,
                 "name": name,
+                "slug": slug,
                 "createdOn": created_on,
                 "author": author,
+                "passwordProtected": password_protected,
+                "passwordRequired": password_required,
             }
         )
         if expires_on is not UNSET:
@@ -82,7 +99,7 @@ class PublicShareResponse:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.basic_user_info import BasicUserInfo  # noqa: PLC0415
+        from ..models.public_share_author import PublicShareAuthor  # noqa: PLC0415
         from ..models.public_share_device import PublicShareDevice  # noqa: PLC0415
 
         d = dict(src_dict)
@@ -90,9 +107,20 @@ class PublicShareResponse:
 
         name = d.pop("name")
 
+        def _parse_slug(data: object) -> None | str:
+            if data is None:
+                return data
+            return cast(None | str, data)
+
+        slug = _parse_slug(d.pop("slug"))
+
         created_on = datetime.datetime.fromisoformat(d.pop("createdOn"))
 
-        author = BasicUserInfo.from_dict(d.pop("author"))
+        author = PublicShareAuthor.from_dict(d.pop("author"))
+
+        password_protected = d.pop("passwordProtected")
+
+        password_required = d.pop("passwordRequired")
 
         def _parse_expires_on(data: object) -> datetime.datetime | None | Unset:
             if data is None:
@@ -123,8 +151,11 @@ class PublicShareResponse:
         public_share_response = cls(
             id=id,
             name=name,
+            slug=slug,
             created_on=created_on,
             author=author,
+            password_protected=password_protected,
+            password_required=password_required,
             expires_on=expires_on,
             devices=devices,
         )
