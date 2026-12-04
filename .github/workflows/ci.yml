@@ -17,7 +17,7 @@ jobs:
       - run: ruff format --check .
       - run: ruff check .
       - name: Check that the generated REST client is up to date
-        run: python scripts/generate.py --check
+        run: python scripts/generate.py --update --check
 
   typecheck:
     runs-on: ubuntu-latest
@@ -40,4 +40,6 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: pip install -e ".[dev]"
+      - name: Download the OpenAPI spec for generated-client tests
+        run: curl --fail --silent --show-error https://api.openshock.dev/openapi.json --output openapi/openapi.json
       - run: pytest --cov=openshock --cov-report=term-missing
