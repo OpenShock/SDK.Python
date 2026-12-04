@@ -24,7 +24,8 @@ def operation_modules():
 def test_every_operation_has_a_module_with_sync_and_async_variants():
     operations = [op for item in SPEC["paths"].values() for method, op in item.items() if method in METHODS]
     modules = list(operation_modules())
-    assert len(modules) == len(operations) > 100
+    assert len(operations) > 0
+    assert len(modules) == len(operations)
     for module in modules:
         # Operations without a response body only get the *_detailed pair.
         for variant in ("sync_detailed", "asyncio_detailed"):

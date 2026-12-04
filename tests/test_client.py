@@ -45,6 +45,8 @@ OWN_SHOCKERS = {
                     "model": "CaiXianlin",
                     "name": "Leg",
                     "isPaused": False,
+                    "permissions": {"vibrate": True, "sound": True, "shock": True},
+                    "limits": {"intensity": None, "duration": None},
                     "createdOn": "2024-06-01T12:00:00Z",
                     "somethingNewer": {"than": "the spec"},
                 }
@@ -87,7 +89,11 @@ class TestPresets:
     def test_hub_client_uses_device_token(self):
         body = {
             "message": "",
-            "data": {"id": HUB, "name": "d", "shockers": [{"id": SHOCKER, "rfId": 1, "model": "CaiXianlin"}]},
+            "data": {
+                "id": HUB,
+                "name": "d",
+                "shockers": [{"id": SHOCKER, "rfId": 1, "model": "CaiXianlin"}],
+            },
         }
         client, seen = client_for(httpx2.Response(200, json=body), cls=OpenShockHubClient)
         with client:
