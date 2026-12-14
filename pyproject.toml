@@ -45,7 +45,7 @@ realtime = [
 # bump them deliberately and regenerate in the same change.
 codegen = [
   "openapi-python-client==0.30.0",
-  "ruff==0.17.6",
+  "ruff==0.17.7",
 ]
 dev = [
   "openshock[realtime,codegen]",
